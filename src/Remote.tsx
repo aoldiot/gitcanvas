@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Cloud, Download, Trash2, GitBranch, X } from "lucide-react";
+import { Cloud, GitBranch, X } from "lucide-react";
 
 export type RemoteEntry = { name: string; url: string };
 export type RemoteBranch = {
@@ -23,15 +23,16 @@ export type RemoteInfo = {
 export function RemoteDialog({
   repo,
   branch,
+  op,
   close,
   refresh,
 }: {
   repo: string;
   branch: RemoteBranch;
+  op: "checkout" | "delete";
   close: () => void;
   refresh: (target?: string, message?: string) => Promise<void>;
 }) {
-  const [op, setOp] = useState<"checkout" | "fetch" | "delete">("checkout");
   const [localName, setLocalName] = useState(branch.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -75,53 +76,16 @@ export function RemoteDialog({
     >
       <h3>
         <Cloud size={16} />
-        {branch.full}
+        {op === "checkout" ? "检出远程分支" : "删除远程分支"} · {branch.full}
         <i />
         <button title="关闭" disabled={busy} onClick={close}>
           <X />
         </button>
       </h3>
-      <div className="actionTabs">
-        <button
-          disabled={busy}
-          className={op === "checkout" ? "chosen" : ""}
-          onClick={() => {
-            setOp("checkout");
-            setError("");
-          }}
-        >
-          <GitBranch size={13} />
-          检出到本地
-        </button>
-        <button
-          disabled={busy}
-          className={op === "fetch" ? "chosen" : ""}
-          onClick={() => {
-            setOp("fetch");
-            setError("");
-          }}
-        >
-          <Download size={13} />
-          获取更新
-        </button>
-        <button
-          disabled={busy}
-          className={op === "delete" ? "chosen" : ""}
-          onClick={() => {
-            setOp("delete");
-            setError("");
-          }}
-        >
-          <Trash2 size={13} />
-          删除远程分支
-        </button>
-      </div>
       <p>
         {op === "checkout"
           ? `基于 ${branch.full}（${branch.oid.slice(0, 8)}）创建并切换到本地跟踪分支。`
-          : op === "fetch"
-            ? `从远程 ${branch.remote} 获取最新分支与提交信息（自动清理已删除的远程引用）。`
-            : `将直接从远程仓库 ${branch.remote} 删除分支 ${branch.name}，此操作会影响协作者，请谨慎确认。`}
+          : `将直接从远程仓库 ${branch.remote} 删除分支 ${branch.name}，此操作会影响协作者，请谨慎确认。`}
       </p>
       {op === "checkout" && (
         <label>
@@ -135,7 +99,6 @@ export function RemoteDialog({
           />
         </label>
       )}
-      {!repo && <p>示例仓库不支持远程操作，请打开本地 Git 仓库。</p>}
       {error && <p role="alert">{error}</p>}
       <div className="mergeActions">
         <button disabled={busy} onClick={close}>
@@ -150,9 +113,7 @@ export function RemoteDialog({
             ? "执行中…"
             : op === "checkout"
               ? "确认检出"
-              : op === "fetch"
-                ? "确认获取"
-                : "确认删除远程分支"}
+              : "确认删除远程分支"}
         </button>
       </div>
     </dialog>

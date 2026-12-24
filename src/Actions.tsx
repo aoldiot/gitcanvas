@@ -87,9 +87,9 @@ export function BranchDialog({
   close,
   refresh,
 }: Props & { edit: Edit }) {
-  const { branch, base } = edit;
-  const [op, choose] = useState(edit.op),
-    [name, set] = useState(""),
+  const { branch, base, op } = edit;
+  const [name, set] = useState(op === "rename" ? branch.name : ""),
+    [force, setForce] = useState(false),
     [busy, working] = useState(false),
     [error, fail] = useState("");
   const needsName = op === "create" || op === "rename";
@@ -97,10 +97,11 @@ export function BranchDialog({
   async function apply() {
     if (busy) return;
     working(true);
+    fail("");
     try {
       await invoke("edit_branch", {
         path: repo,
-        op,
+        op: op === "delete" && force ? "forcedelete" : op,
         name: branch.name,
         oid: branch.oid,
         new: name,
@@ -122,25 +123,7 @@ export function BranchDialog({
     }
   }
   return (
-    <Modal title={branch.name} close={close} busy={busy}>
-      {!base && (
-        <div className="actionTabs">
-          {(Object.keys(labels) as Edit["op"][]).map((key) => (
-            <button
-              key={key}
-              disabled={busy}
-              className={key === op ? "chosen" : ""}
-              onClick={() => {
-                choose(key);
-                fail("");
-                set(key === "rename" ? branch.name : "");
-              }}
-            >
-              {labels[key]}
-            </button>
-          ))}
-        </div>
-      )}
+    <Modal title={`${labels[op]} · ${branch.name}`} close={close} busy={busy}>
       <p>
         {op === "create"
           ? "从 " +
@@ -155,7 +138,7 @@ export function BranchDialog({
                 branch.name +
                 "（" +
                 branch.oid.slice(0, 8) +
-                "）。仅允许删除已合入当前分支的非当前分支。"
+                "）。默认仅删除已合入当前分支的分支。"
               : "切换工作区到 " +
                 branch.name +
                 "（" +
@@ -174,6 +157,17 @@ export function BranchDialog({
           />
         </label>
       )}
+      {op === "delete" && (
+        <label className="groupCheck">
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={force}
+            onChange={(e) => setForce(e.target.checked)}
+          />
+          <span>强制删除（忽略未合入当前分支的提交，等价于 git branch -D）</span>
+        </label>
+      )}
       {!repo && demoNote}
       {error && <p role="alert">{error}</p>}
       <div className="mergeActions">
@@ -190,7 +184,11 @@ export function BranchDialog({
           }
           onClick={apply}
         >
-          {busy ? "执行中…" : "确认" + labels[op]}
+          {busy
+            ? "执行中…"
+            : op === "delete" && force
+              ? "确认强制删除"
+              : "确认" + labels[op]}
         </button>
       </div>
     </Modal>

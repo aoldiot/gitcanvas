@@ -11,6 +11,7 @@ pub enum BranchOp {
     Switch,
     Rename,
     Delete,
+    ForceDelete,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -203,9 +204,17 @@ pub(crate) fn run(
                 return Err("无法删除当前分支，请先切换到其他分支。".into());
             }
             git(p, &["merge-base", "--is-ancestor", oid, &head])
-                .map_err(|_| "此分支仍有未合入当前分支的提交，已阻止删除。")?;
+                .map_err(|_| "此分支仍有未合入当前分支的提交，已阻止删除。如确认不再需要，可勾选「强制删除」后重试。")?;
             verify(p, name, oid)?;
             git(p, &["branch", "-d", "--", name])?;
+        }
+        BranchOp::ForceDelete => {
+            let (current, _) = clean(p)?;
+            if current == name {
+                return Err("无法删除当前分支，请先切换到其他分支。".into());
+            }
+            verify(p, name, oid)?;
+            git(p, &["branch", "-D", "--", name])?;
         }
     }
     Ok(())

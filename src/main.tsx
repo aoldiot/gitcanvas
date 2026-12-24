@@ -86,7 +86,10 @@ function App() {
   );
   const [edit, manage] = useState<Edit | null>(null),
     [change, request] = useState<Change | null>(null),
-    [remoteEdit, setRemoteEdit] = useState<RemoteBranch | null>(null),
+    [remoteEdit, setRemoteEdit] = useState<{
+      branch: RemoteBranch;
+      op: "checkout" | "delete";
+    } | null>(null),
     [conflictReq, setConflictReq] = useState<ConflictRequest | null>(null),
     [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [pair, merging] = useState<Pair | null>(null);
@@ -370,7 +373,7 @@ function App() {
           label: "检出为本地分支",
           icon: <GitBranchPlus size={14} />,
           disabled: busy,
-          onClick: () => setRemoteEdit(rb),
+          onClick: () => setRemoteEdit({ branch: rb, op: "checkout" }),
         },
         {
           label: "获取远程更新 (Fetch)",
@@ -384,7 +387,7 @@ function App() {
           icon: <Trash2 size={14} />,
           danger: true,
           disabled: busy,
-          onClick: () => setRemoteEdit(rb),
+          onClick: () => setRemoteEdit({ branch: rb, op: "delete" }),
         },
       ],
     });
@@ -1367,7 +1370,8 @@ function App() {
       {remoteEdit && (
         <RemoteDialog
           repo={repo}
-          branch={remoteEdit}
+          branch={remoteEdit.branch}
+          op={remoteEdit.op}
           close={() => setRemoteEdit(null)}
           refresh={(target, message) => load(repo, target, false, message)}
         />
