@@ -1,3 +1,4 @@
+import { BatchPreview } from "./BatchPreview";
 import { useWorkStatus } from "./useWorkStatus";
 import { mergeLabel } from "./workModel";
 import { ScanDialog } from "./ScanDialog";
@@ -505,8 +506,7 @@ function App() {
           icon: <Flag size={14} />,
           disabled: row.name === base,
           onClick: () => {
-            setBase(row.name);
-            if (!order.includes(i)) setOrder([i, ...order]);
+            chooseBase(row.name);
           },
         },
         ...(headBranch && headBranch.name !== row.name
@@ -742,7 +742,7 @@ function App() {
         ahead: 0,
         behind: 0,
         extra: [],
-        missing: [],
+        missing: [], files:0, equivalent:[],
       });
       return;
     }
@@ -754,10 +754,14 @@ function App() {
       behind: number;
       extra: string;
       missing: string;
+      files:number; equivalent:string[]|null; tips:[string,string];
     }>("branch_diff", { path: repo, base, target: current.name })
       .then((res) => {
         if (!live) return;
+        if (res.tips[0] !== rows.find(r=>r.name===base)?.oid || res.tips[1] !== current.oid)
+          throw Error("分支已移动，请刷新仓库后重新对比");
         setDiff({
+          files:res.files, equivalent:res.equivalent,
           base: res.base,
           target: res.target,
           ahead: res.ahead,
@@ -794,6 +798,16 @@ function App() {
       live = false;
     };
   }, [repo, rows, order]);
+  function chooseBase(name:string) {
+    const idx=rows.findIndex(r=>r.name===name);
+    if(idx<0) return;
+    if(name===base){ if(!order.includes(idx)) setOrder([idx,...order]); return; }
+    setBase(name);
+    setDiff(null);
+    setCompare({});
+    if(!order.includes(idx)) setOrder([idx,...order]);
+    say(`基准已切换至 ${name} · 仅改变对比，不切换检出分支`);
+  }
   function pick(i: number, index = 0) {
     select(i);
     setOutsideLog(undefined);
@@ -1065,7 +1079,7 @@ function App() {
                           ) : compare[row.name] ? (
                             compare[row.name].ahead === 0 &&
                             compare[row.name].behind === 0 ? (
-                              <small className="badge synced">同步</small>
+                              <small className="badge synced">同一提交</small>
                             ) : (
                               <span className="rowBadges">
                                 {compare[row.name].ahead > 0 && (
@@ -1193,11 +1207,7 @@ function App() {
               active={c?.oid}
               focus={focus}
               base={base}
-              setBase={(name) => {
-                setBase(name);
-                const idx = rows.findIndex((r) => r.name === name);
-                if (idx >= 0 && !order.includes(idx)) setOrder([idx, ...order]);
-              }}
+              setBase={chooseBase}
               compare={compare}
               diff={diff}
               incoming={incoming}
@@ -1300,10 +1310,10 @@ function App() {
                   </strong>
                   {b.name !== base ? (
                     <p className="compareSub">
-                      相对基准分支 <code>{base}</code>：
+                      提交历史 · 相对 <code>{base}</code>
                       {diff ? (
                         diff.ahead === 0 && diff.behind === 0 ? (
-                          <span className="badge synced">完全同步</span>
+                          <span className="badge synced">HEAD 相同</span>
                         ) : (
                           <>
                             {diff.ahead > 0 && (
@@ -1324,14 +1334,20 @@ function App() {
                     </p>
                   ) : (
                     <p className="compareSub">
-                      当前为基准分支，以下展示其他分支相对 <code>{base}</code> 的版本进度：
+                      当前为基准分支，以下展示其他分支相对 <code>{base}</code> 的独有提交数量（含等价补丁）：
                     </p>
                   )}
+                  {diff && b.name !== base && <div className="historyFacts">
+                    <div>两端净差异 · {diff.files ? `${diff.files} 个文件` : "两个分支内容相同"}</div>
+                    <div>补丁对比 · {diff.equivalent === null ? "计算失败" :
+                      `领先中 ${diff.extra.filter(c=>diff.equivalent?.includes(c.oid)).length} 条、落后中 ${diff.missing.filter(c=>diff.equivalent?.includes(c.oid)).length} 条等价`}</div>
+                    <small>按提交 ID 统计全部历史，补丁等价仍计入。补丁仅对比下列提交，每侧最多 40 条。</small>
+                  </div>}
                   {b.name !== base && (
                     <div className="compareQuick">
                       <button
                         disabled={busy}
-                        onClick={() => setBase(b.name)}
+                        onClick={() => chooseBase(b.name)}
                         title={"将 " + b.name + " 设为基准分支"}
                       >
                         <Flag size={13} />
@@ -1404,7 +1420,7 @@ function App() {
                           />
                           <span>{row.name}</span>
                           {!st ? <small>待比较</small> : st.ahead === 0 && st.behind === 0 ? (
-                            <small className="badge synced">同步</small>
+                            <small className="badge synced">同一提交</small>
                           ) : (
                             <span className="rowBadges">
                               {st.ahead > 0 && (
@@ -1427,7 +1443,7 @@ function App() {
                     <div className="diffGroup">
                       <h4>
                         <i className="dot ahead" />
-                        多了 {diff?.ahead ?? 0} 个提交
+                        领先 {diff.ahead} 个提交
                         <span>（{b.name} 独有）</span>
                       </h4>
                       {diff?.extra.length ? (
@@ -1439,7 +1455,7 @@ function App() {
                                 className="diffCommit"
                                 onClick={() => showComparedCommit(selected, item)}
                               >
-                                <span>{item.title}</span>
+                                <span>{diff.equivalent?.includes(item.oid) && <small className="badge base">补丁等价</small>} {item.title}</span>
                                 <footer>
                                   <code>{item.oid.slice(0, 7)}</code> ·{" "}
                                   {item.author} · {ago(item.time)}
@@ -1472,7 +1488,7 @@ function App() {
                     <div className="diffGroup">
                       <h4>
                         <i className="dot behind" />
-                        缺少 {diff?.behind ?? 0} 个提交
+                        落后 {diff.behind} 个提交
                         <span>（来自 {base}）</span>
                       </h4>
                       {diff?.missing.length ? (
@@ -1484,7 +1500,7 @@ function App() {
                                 className="diffCommit"
                                 onClick={() => showComparedCommit(rows.findIndex(r => r.name === base), item)}
                               >
-                                <span>{item.title}</span>
+                                <span>{diff.equivalent?.includes(item.oid) && <small className="badge base">补丁等价</small>} {item.title}</span>
                                 <footer>
                                   <code>{item.oid.slice(0, 7)}</code> ·{" "}
                                   {item.author} · {ago(item.time)}
@@ -1637,20 +1653,7 @@ function App() {
         <em />
         GitCanvas
       </div>
-      {batch && (
-        <Modal title="确认批量挑选" busy={busy} close={() => setBatch(null)}>
-          <p>{batch.source.name} → {batch.target.name} · {batch.commits.length} 个提交</p>
-          <pre>{batch.commits.map((c, i) =>
-            (i + 1) + ". " + c.oid.slice(0, 10) + "  " + c.title +
-            (c.parents.includes(" ") ? "（按第一父提交）" : "")
-          ).join("\n")}</pre>
-          <p>按以上顺序切换到目标分支并逐条挑选。遇到冲突会停止，已成功的提交保留。不会推送远程。</p>
-          <div className="mergeActions">
-            <button onClick={() => setBatch(null)}>取消</button>
-            <button className="primary" disabled={busy} onClick={runBatchPick}>确认挑选</button>
-          </div>
-        </Modal>
-      )}
+      {batch && <BatchPreview repo={repo} batch={batch} busy={busy} close={()=>setBatch(null)} apply={runBatchPick}/>}
       {batchError && (
         <Modal title="批量挑选中断" busy={false} close={() => setBatchError("")}>
           <pre role="alert">{batchError}</pre>

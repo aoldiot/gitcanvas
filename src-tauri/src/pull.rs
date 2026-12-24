@@ -874,6 +874,20 @@ mod tests {
     }
 
     #[test]
+    fn fetched_cherry_pick_keeps_both_history_counts() {
+        let r = Repo::new();
+        r.run(&["cherry-pick", "-x", "topic"]);
+        let local = r.run(&["rev-parse", "HEAD"]);
+        r.run(&["fetch", "-q", "origin", "topic"]);
+        let remote = r.run(&["rev-parse", "origin/topic"]);
+        let delta = crate::remote::delta(&r.0, &local, &remote, 0, 60).unwrap();
+        assert_eq!((delta.incoming, delta.outgoing), (1, 1));
+        assert_eq!(r.run(&["diff", "--name-only", &local, &remote]), "");
+        assert_ne!(local, remote);
+        r.unchanged(&local);
+    }
+
+    #[test]
     fn cached_merge_and_compare_work_offline() {
         let r = Repo::new();
         let fetched = r.plan(Strategy::Ff);

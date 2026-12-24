@@ -397,7 +397,12 @@ pub async fn push_preview(path: String, target: PushTarget) -> Result<PushPrevie
 }
 
 #[tauri::command]
-pub async fn commit_list(path: String, base: String, tip: String) -> Result<String, String> {
+pub async fn commit_list(
+    path: String,
+    base: String,
+    tip: String,
+    skip: Option<usize>,
+) -> Result<String, String> {
     check_rev(&tip)?;
     if !base.is_empty() {
         check_rev(&base)?;
@@ -415,6 +420,7 @@ pub async fn commit_list(path: String, base: String, tip: String) -> Result<Stri
                 "--no-show-signature",
                 "--topo-order",
                 "-60",
+                &format!("--skip={}", skip.unwrap_or(0)),
                 "--format=%H%x00%s%x00%an%x00%at%x00%P",
                 &range,
                 "--",
@@ -482,6 +488,7 @@ pub async fn commit_file_diff(
             git(
                 &path,
                 &[
+                    "--literal-pathspecs",
                     "-c",
                     "core.quotePath=false",
                     "diff",
@@ -496,6 +503,7 @@ pub async fn commit_file_diff(
             git(
                 &path,
                 &[
+                    "--literal-pathspecs",
                     "-c",
                     "core.quotePath=false",
                     "show",

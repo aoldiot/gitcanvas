@@ -280,3 +280,96 @@ pub(crate) fn run_batch_pick(r: &Request, ids: &[String]) -> Result<usize, Batch
 pub async fn apply_batch_pick(request: Request, ids: Vec<String>) -> Result<usize, BatchError> {
     run_blocking(move || Ok(run_batch_pick(&request, &ids))).await?
 }
+
+#[derive(Serialize, Debug)]
+pub(crate) struct PickCheck {
+    pub ancestor: bool,
+    pub equivalent: Option<String>,
+    pub repeated: bool,
+    pub unchecked: bool,
+}
+
+pub(crate) fn check_picks(r: &Request, ids: &[String]) -> Result<Vec<PickCheck>, String> {
+    use std::collections::{HashMap, HashSet};
+    let p = &r.path;
+    verify(p, &r.source, &r.from)?;
+    verify(p, &r.target, &r.to)?;
+    let patches = crate::patch_map(p, ids)?;
+    let mut seen = HashSet::new();
+    let mut wanted = HashSet::new();
+    let mut checks = Vec::new();
+    for id in ids {
+        let status = git_output(p, &["merge-base", "--is-ancestor", id, &r.to])?;
+        let ancestor = match status.status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            _ => return Err("无法核对目标分支历史".into()),
+        };
+        let patch = patches.get(id);
+        if let Some(key) = patch.filter(|_| !ancestor) {
+            wanted.insert(key);
+        }
+        checks.push(PickCheck {
+            ancestor,
+            repeated: patch.is_some_and(|key| !seen.insert(key)),
+            equivalent: None,
+            unchecked: !ancestor && patch.is_none(),
+        });
+    }
+    // Walk beyond the visible canvas. Stop as soon as every wanted patch is found.
+    let mut found = HashMap::new();
+    let mut incomplete = false;
+    let started = std::time::Instant::now();
+    let mut offset = 0;
+    while !wanted.is_empty() {
+        if started.elapsed().as_secs() >= 15 {
+            incomplete = true;
+            break;
+        }
+        let history = git(
+            p,
+            &[
+                "rev-list",
+                "--no-merges",
+                "--max-count=120",
+                &format!("--skip={offset}"),
+                &r.to,
+                "--",
+            ],
+        )?;
+        let page: Vec<_> = history.lines().map(str::to_owned).collect();
+        if page.is_empty() {
+            break;
+        }
+        offset += page.len();
+        let Ok(map) = crate::patch_map(p, &page) else {
+            incomplete = true;
+            break;
+        };
+        for oid in &page {
+            if let Some(key) = map.get(oid) {
+                if wanted.remove(key) {
+                    found.insert(key.clone(), oid.clone());
+                }
+            }
+        }
+        if page.len() < 120 {
+            break;
+        }
+    }
+    for (id, check) in ids.iter().zip(&mut checks) {
+        if !check.ancestor {
+            check.equivalent = patches.get(id).and_then(|key| found.get(key)).cloned();
+            check.unchecked |= incomplete && check.equivalent.is_none();
+        }
+    }
+    Ok(checks)
+}
+
+#[tauri::command]
+pub async fn preview_batch_pick(
+    request: Request,
+    ids: Vec<String>,
+) -> Result<Vec<PickCheck>, String> {
+    run_blocking(move || check_picks(&request, &ids)).await
+}

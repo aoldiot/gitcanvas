@@ -26,7 +26,7 @@ import {
 type Pt = { x: number; y: number };
 type View = Pt & { z: number };
 
-import { layout, pitch, type AlignMode } from "./tree";
+import { layout, pitch, selectedCommits, fitView, type AlignMode } from "./tree";
 export default function Board({
   visible,
   rows,
@@ -138,6 +138,15 @@ export default function Board({
       }),
     [order, logs, baseIndex, compare, rows, alignMode, patches],
   );
+  const patchMatches = useMemo(()=>{
+    const ids=new Set<string>();
+    for(const {a,b} of tree.alignedPairs) {
+      if(a.commit.oid!==b.commit.oid){
+        ids.add(a.commit.oid);ids.add(b.commit.oid);
+      }
+    }
+    return ids;
+  },[tree]);
   const baseTip = baseIndex >= 0 ? tree.tipNode.get(baseIndex) : undefined;
   const extraOids = useMemo(
     () => new Set(diff?.extra.map((c) => c.oid) ?? []),
@@ -209,7 +218,7 @@ export default function Board({
       }
       if (target !== document.body && !el.current?.contains(target)) return;
       if (target.isContentEditable || target.closest("input, textarea, select")) return;
-      if (e.key === "Escape") clearSelection();
+      if (e.key === "Escape") { clearSelection(); setHand(false); }
       if (target.closest("summary, a, button, [role=button]")) return;
       if (e.code === "Space") {
         e.preventDefault();
@@ -232,26 +241,19 @@ export default function Board({
   useEffect(() => {
     clearSelection();
   }, [rows, alignMode]);
-  // Keep picked commits grouped by source lane (first lane with picks), ordered oldest -> newest
-  const pickedInfo = useMemo(() => {
-    const nodes = [...pickedIds]
-      .map((id) => tree.nodes.get(id))
-      .filter((n): n is NonNullable<typeof n> => !!n);
-    if (!nodes.length) return null;
-    const sourceLane = nodes[0].lane;
-    if (nodes.some(n => n.lane !== sourceLane)) return null;
-    const laneLog = logs[sourceLane] ?? [];
-    // Sort oldest -> newest by index in laneLog (higher index = older)
-    const ordered = nodes
-      .slice()
-      .sort(
-        (a, b) =>
-          laneLog.findIndex((c) => c.oid === b.commit.oid) -
-          laneLog.findIndex((c) => c.oid === a.commit.oid),
-      )
-      .map((n) => n.commit);
-    return { sourceLane, commits: ordered };
-  }, [pickedIds, tree.nodes, logs]);
+  const pickedInfo = useMemo(()=>selectedCommits(pickedIds,tree.nodes,logs), [pickedIds,tree.nodes,logs]);
+  const [feedback, announce] = useState("");
+  useEffect(()=>{
+    if(!feedback)return;
+    const id=window.setTimeout(()=>announce(""),2600);
+    return ()=>window.clearTimeout(id);
+  },[feedback]);
+  function switchMode(mode:AlignMode) {
+    if(mode===alignMode)return;
+    setAlignMode(mode);
+    announce((mode==="compare"?"同一提交或唯一等价补丁同行，行序不代表父子关系":"按父子关系排列，共同提交只显示一次")+
+      (pickedInfo?" · 已清除原视图选区":""));
+  }
   const effectiveBatchTarget =
     batchTarget &&
     rows.some((r) => r.name === batchTarget) &&
@@ -267,17 +269,9 @@ export default function Board({
   function fit(all = true) {
     const e = el.current!;
     if (!e?.clientWidth) return;
-    const scale = Math.min(
-      1.15,
-      (e.clientWidth - 36) / tree.width,
-      (e.clientHeight - 104) / tree.height,
-    );
-    const z = Math.max(all ? 0.08 : 0.78, scale);
-    view({
-      z,
-      x: Math.max(18, (e.clientWidth - tree.width * z) / 2),
-      y: Math.max(66, (e.clientHeight - 66 - tree.height * z) / 2),
-    });
+    const next=fitView(e.clientWidth,e.clientHeight-(pickedInfo ? 75 : 0),tree,all);
+    view(next);
+    if(all) announce("已适应全部可见分支 · "+order.length+" 列");
   }
   // Keep the same point in view on resize without resetting manual zoom or pan.
   useLayoutEffect(() => {
@@ -448,7 +442,7 @@ export default function Board({
     y = el.current!.clientHeight / 2,
   ) {
     view((old) => {
-      const z = Math.max(0.08, Math.min(2.5, old.z * k));
+      const z = Math.max(Math.min(0.08, old.z), Math.min(2.5, old.z * k));
       return {
         z,
         x: x - ((x - old.x) * z) / old.z,
@@ -599,8 +593,8 @@ export default function Board({
               to !== from &&
               batchPick
             ) {
+              setBatchTarget(rows[to].name);
               batchPick(from, pickedInfo.commits, to);
-              clearSelection();
             } else if (to === -2 || to === -3)
               transfer(from, item, from, to === -2 ? "revert" : "restore");
             else if (to >= 0)
@@ -779,7 +773,7 @@ export default function Board({
                 ) : !st ? (
                   <span className="badge synced">计算中…</span>
                 ) : st.ahead === 0 && st.behind === 0 ? (
-                  <span className="badge synced">与 {base} 同步</span>
+                  <span className="badge synced" title={"与 "+base+" 指向同一提交"}>HEAD 相同</span>
                 ) : (
                   <>
                     {st.ahead > 0 && (
@@ -808,20 +802,11 @@ export default function Board({
           );
         })}
         {[...tree.nodes.values()].map(({ id, commit: c, lane, x, y }) => {
-          const isAligned = tree.alignedOids.has(c.oid);
-          const isExtra =
-            !isAligned &&
-            ((selected !== baseIndex && extraOids.has(c.oid)) ||
-              (selected === baseIndex &&
-                lane !== baseIndex &&
-                !baseOids.has(c.oid)));
-          const isMissing =
-            !isAligned && selected !== baseIndex && missingOids.has(c.oid);
-          const isShared =
-            !isExtra &&
-            !isMissing &&
-            (isAligned ||
-              (baseOids.size > 0 && baseOids.has(c.oid) && lane !== baseIndex));
+          const isAligned = order.includes(baseIndex) && tree.alignedOids.has(c.oid);
+          const isPatch = isAligned && patchMatches.has(c.oid);
+          const isExtra = lane===selected && selected!==baseIndex && extraOids.has(c.oid);
+          const isMissing = lane===baseIndex && selected!==baseIndex && missingOids.has(c.oid);
+          const isShared = !isExtra && !isMissing && (isAligned || (lane!==baseIndex && baseOids.has(c.oid)));
           return (
             <button
               key={id}
@@ -838,7 +823,7 @@ export default function Board({
                 " · " +
                 c.author +
                 (isAligned
-                  ? " · 已与基准分支对齐"
+                  ? isPatch ? " · 等价补丁，提交 ID 不同，仍计入独有历史" : " · 相同提交 ID"
                   : isExtra
                     ? " · 相对 " + base + " 多出的提交"
                     : isMissing
@@ -888,9 +873,9 @@ export default function Board({
                 {c.title}
                 <code>
                   {c.oid.slice(0, 7)}
-                  {isAligned && <i className="commitTag aligned">已对齐</i>}
-                  {isExtra && <i className="commitTag extra">多出</i>}
-                  {isMissing && <i className="commitTag missing">缺少</i>}
+                  {isAligned && <i className="commitTag aligned">{isPatch ? "补丁等价" : "同一提交"}</i>}
+                  {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
+                  {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
                 </code>
               </span>
             </button>
@@ -937,10 +922,10 @@ export default function Board({
                   ? "恢复整个分支到此版本"
                   : linking.to < 0
                     ? linking.item
-                      ? "直接拖到目标分支列即可挑选对齐，或拖到底部回滚"
+                      ? "直接拖到目标分支列即可预览挑选，或拖到底部回滚"
                       : "拖到另一分支列合并，或拖到历史提交恢复"
                     : rows[linking.to].name +
-                      (linking.item ? " · 松开挑选并对齐" : " · 松开预览合并")}
+                      (linking.item ? " · 松开预览挑选" : " · 松开预览合并")}
           </div>
         </>
       )}
@@ -970,7 +955,7 @@ export default function Board({
         <div className="batchBar" onPointerDown={(e) => e.stopPropagation()}>
           <Cherry size={14} />
           <span>
-            已选 <b>{pickedInfo.commits.length}</b> 个提交（
+            单列已选 <b>{pickedInfo.commits.length}</b> 个提交（
             {rows[pickedInfo.sourceLane]?.name}）
           </span>
           <select
@@ -995,13 +980,12 @@ export default function Board({
               );
               if (targetIdx >= 0) {
                 batchPick(pickedInfo.sourceLane, pickedInfo.commits, targetIdx);
-                clearSelection();
               }
             }}
           >
-            批量挑选 ({pickedInfo.commits.length})
+            预览挑选 ({pickedInfo.commits.length})
           </button>
-          <button title="清除框选" onClick={clearSelection}>
+          <button title="清除选区 (Esc)" onClick={clearSelection}>
             <X size={14} />
           </button>
         </div>
@@ -1024,15 +1008,15 @@ export default function Board({
         <div className="alignSwitch">
           <button
             className={alignMode === "compare" ? "chosen" : ""}
-            onClick={() => setAlignMode("compare")}
-            title="按分支对比对齐（相同提交或等价补丁对齐）"
+            aria-pressed={alignMode==="compare"} onClick={() => switchMode("compare")}
+            title="每列最近 60 条。提交 ID 相同或补丁唯一匹配时同行，重复补丁仅按 ID 对齐"
           >
             对比对齐
           </button>
           <button
             className={alignMode === "topo" ? "chosen" : ""}
-            onClick={() => setAlignMode("topo")}
-            title="按 Git 拓扑时间顺序展示"
+            aria-pressed={alignMode==="topo"} onClick={() => switchMode("topo")}
+            title="按父子关系排列，共同提交只显示一次"
           >
             拓扑顺序
           </button>
@@ -1049,11 +1033,11 @@ export default function Board({
           <div>
             <span className="legend">
               <i className="dot ahead" />
-              领先/多出
+              历史领先
             </span>
             <span className="legend">
               <i className="dot behind" />
-              落后/缺少
+              历史落后
             </span>
             <button title="按领先程度排列画布分支"
               disabled={order.some(i => !compare[rows[i].name])}
@@ -1069,36 +1053,39 @@ export default function Board({
       <div className="legendBar" onPointerDown={(e) => e.stopPropagation()}>
         <span className="legend">
           <i className="dot ahead" />
-          领先/多出
+          历史领先
         </span>
         <span className="legend">
           <i className="dot behind" />
-          落后/缺少
+          历史落后
         </span>
       </div>
+      {(feedback || panMode) && <div className="viewHint" role="status">
+        {panMode ? spaceHeld && !hand ? "临时平移 · 松开空格退出" : "平移模式 · Esc 或点击箭头恢复选择" : feedback}
+      </div>}
       <div className="tools" onPointerDown={(e) => e.stopPropagation()}>
         <button
-          title="选择分支"
-          className={!hand ? "on" : ""}
-          onClick={() => setHand(false)}
+          title="选择模式 · 单击查看，⌘ / Ctrl 单击多选"
+          aria-pressed={!panMode} className={!panMode ? "on" : ""}
+          onClick={() => {setHand(false);announce("选择模式 · 单击查看，⌘ / Ctrl 单击多选")}}
         >
           <MousePointer2 />
         </button>
         <button
           title="平移画布"
-          className={hand ? "on" : ""}
+          aria-pressed={panMode} className={panMode ? "on" : ""}
           onClick={() => setHand(true)}
         >
           <Hand />
         </button>
         <em />
-        <button title="缩小" onClick={() => zoom(0.85)}>
+        <button title="缩小" disabled={v.z<=0.08} onClick={() => zoom(0.85)}>
           <Minus />
         </button>
         <button onClick={() => zoom(1 / v.z)} title="原始大小">
-          {Math.round(v.z * 100)}%
+          {v.z<0.01?"<1":Math.round(v.z * 100)}%
         </button>
-        <button title="放大" onClick={() => zoom(1 / 0.85)}>
+        <button title="放大" disabled={v.z>=2.5} onClick={() => zoom(1 / 0.85)}>
           <Plus />
         </button>
         <em />

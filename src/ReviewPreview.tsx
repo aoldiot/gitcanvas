@@ -37,6 +37,7 @@ function splitPath(full: string) {
 export function ReviewPreview({
   repo,
   summaryLabel,
+  summaryTitle="全部变更文件",
   summaryBase,
   summaryTip,
   summaryFilesRaw,
@@ -45,6 +46,7 @@ export function ReviewPreview({
 }: {
   repo: string;
   summaryLabel: string;
+  summaryTitle?:string;
   summaryBase: string;
   summaryTip: string;
   summaryFilesRaw?: string;
@@ -161,7 +163,7 @@ export function ReviewPreview({
                 </button>
               ))
             ) : (
-              <p className="emptyDiff">{query ? "已加载的提交中没有匹配项" : "暂无待包含的提交"}</p>
+              <p className="emptyDiff">{query ? "已加载的提交中没有匹配项" : pull?.loading ? "正在读取提交…" : pull?.total ? "提交清单暂不可用" : "暂无待包含的提交"}</p>
             )}
             {pull && commits.length < pull.total && <button className="pullMore" disabled={pull.loading} onClick={pull.more}>
               {pull.loading ? "正在加载…" : `继续加载 · ${commits.length} / ${pull.total}`}
@@ -175,7 +177,7 @@ export function ReviewPreview({
             <span>
               {activeCommit
                 ? `${activeCommit.oid.slice(0, 7)} 变更文件 (${files.length})`
-                : `全部变更文件 (${files.length})`}
+                : `${summaryTitle} (${files.length})`}
             </span>
             <small className="dirHint">双击文件并排对比</small>
           </div>

@@ -166,7 +166,7 @@ export function RemoteCompare({
             本地独有 {data && (reverse ? data.incoming : data.outgoing)}
           </button>
           <span className="reviewMuted">
-            使用已获取的版本 · 文件变化从共同祖先计算
+            按提交历史统计 · 文件为两端净差异（已获取版本）
           </span>
         </div>
       </div>
@@ -176,7 +176,8 @@ export function RemoteCompare({
           repo={repo}
           commits={commits}
           summaryLabel={reverse ? local.name : remote.full}
-          summaryBase={data.base}
+          summaryBase={start.oid}
+          summaryTitle="两端净差异"
           summaryTip={tip.oid}
           pull={{ total: data.incoming, loading: busy, more, conflicts: [] }}
         />

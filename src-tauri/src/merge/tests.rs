@@ -740,3 +740,89 @@ fn status_benchmark() {
         last = count;
     }
 }
+
+#[test]
+fn cherry_pick_equal_trees_different_history_and_remote() {
+    let r = Repo::new();
+    let original = r.request().from;
+    let ancestor = r.run(&["rev-parse", "main"]);
+    r.run(&["checkout", "-q", "main"]);
+    r.run(&["cherry-pick", "-x", &original]);
+    let req = r.request();
+    assert_ne!(req.from, req.to);
+    let diff = crate::branches::diff_pair(&r.0, "main", "feat/test").unwrap();
+    assert_eq!((diff.ahead, diff.behind, diff.files), (1, 1, 0));
+    assert_eq!(
+        diff.equivalent.unwrap(),
+        vec![req.from.clone(), req.to.clone()]
+    );
+    assert!(diff.extra.starts_with(&req.from) && diff.missing.starts_with(&req.to));
+    let plan = preview(&req).unwrap();
+    assert_eq!(
+        (plan.kind.as_str(), plan.count, plan.files.as_str()),
+        ("merge", 1, "")
+    );
+    assert_eq!(plan.tree, r.run(&["rev-parse", "HEAD^{tree}"]));
+    let checks = commit::check_picks(&req, &[ancestor, original]).unwrap();
+    assert!(checks[0].ancestor);
+    assert_eq!(checks[1].equivalent.as_ref(), Some(&req.to));
+    let remote = crate::remote::delta(&r.0, &req.to, &req.from, 0, 60).unwrap();
+    assert_eq!((remote.incoming, remote.outgoing), (1, 1));
+    assert!(remote.commits.starts_with(&req.from));
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), req.to);
+    execute(&req, &plan).unwrap();
+    assert_eq!(r.run(&["rev-parse", "HEAD^{tree}"]), plan.tree);
+    assert_eq!(
+        r.run(&["rev-list", "--count", &format!("{}..HEAD", req.to)]),
+        "2"
+    );
+}
+
+#[test]
+fn preview_preserves_target_only_changes_and_reports_conflicts() {
+    let r = Repo::new();
+    r.run(&["checkout", "-q", "main"]);
+    r.commit("target-only", "keep");
+    let plan = preview(&r.request()).unwrap();
+    assert_eq!(plan.files.trim(), "M\tbase");
+    assert_eq!(
+        r.run(&["show", &format!("{}:target-only", plan.tree)]),
+        "keep"
+    );
+    let diff = crate::branches::diff_pair(&r.0, "main", "feat/test").unwrap();
+    assert_eq!(diff.files, 2);
+    r.commit("base", "conflicting");
+    let plan = preview(&r.request()).unwrap();
+    assert_eq!(
+        (plan.kind.as_str(), plan.count, plan.files.as_str()),
+        ("conflict", 1, "base")
+    );
+    assert!(plan.tree.is_empty());
+    assert_eq!(r.run(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn batch_checks_beyond_canvas_and_rejects_stale_target() {
+    let r = Repo::new();
+    let id = r.request().from;
+    r.run(&["checkout", "-q", "main"]);
+    r.run(&["cherry-pick", "-x", &id]);
+    let copy = r.request().to;
+    let tree = r.run(&["rev-parse", "HEAD^{tree}"]);
+    let mut tip = copy.clone();
+    for i in 0..125 {
+        tip = r.run(&["commit-tree", &tree, "-p", &tip, "-m", &i.to_string()]);
+    }
+    r.run(&["update-ref", "refs/heads/main", &tip, &copy]);
+    let req = r.request();
+    let reverse = crate::branches::diff_pair(&r.0, "feat/test", "main").unwrap();
+    assert_eq!(
+        (reverse.ahead, reverse.behind, reverse.extra.lines().count()),
+        (126, 1, 40)
+    );
+    let checks = commit::check_picks(&req, &[id.clone(), id.clone()]).unwrap();
+    assert_eq!(checks[0].equivalent.as_ref(), Some(&copy));
+    assert!(checks[1].repeated);
+    r.commit("another", "change");
+    assert!(commit::check_picks(&req, &[id]).is_err());
+}

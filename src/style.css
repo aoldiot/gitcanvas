@@ -2811,3 +2811,50 @@ header .projects {
   user-select: none;
 }
 .lineNos b { width: 6ch; padding-right: 1ch; color: var(--muted); text-align: right; font-weight: 400; }
+
+.historyFacts {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.historyFacts small {
+  display: block;
+  background: none;
+  color: var(--muted);
+  padding: 3px 0 0;
+  font-size: 11px;
+  font-weight: 400;
+}
+.mergeFacts { padding-top: 0; color: var(--muted); }
+.pickReview {
+  overflow: auto;
+  max-height: 36vh;
+  padding: 0 10px 0 35px;
+  user-select: text;
+  background: var(--bg);
+  border-radius: 9px;
+}
+.pickReview li { padding: 8px 0; }
+.pickReview li + li { border-top: 1px solid var(--line); }
+.pickReview li div { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.pickReview b { color: light-dark(#9c4806, #ffb583); }
+.viewHint {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  max-width: 90%;
+  width: max-content;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px var(--shade);
+  color: var(--accent);
+  font-size: 12px;
+  padding: 6px 10px;
+  pointer-events: none;
+}

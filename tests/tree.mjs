@@ -152,3 +152,27 @@ try {
 } finally {
   rmSync(cwd, { recursive: true });
 }
+
+const { selectedCommits, fitView } = await import("../src/tree.ts");
+const lanes = Array.from({length: 100}, (_, lane)=>Array.from({length:60},(_,i)=>({
+  oid:lane+"-"+i,parents:i===59?"":lane+"-"+(i+1),time:100-i,title:"shared title",author:"test"
+})));
+const order=lanes.map((_,i)=>i);
+for(const alignMode of ["topo","compare"]) {
+  const start=performance.now();
+  const tree=layout(order,lanes,{alignMode,baseIndex:32});
+  assert.equal(tree.nodes.size,6000);
+  const id=(lane,i)=>(alignMode==="compare"?lane+":":"")+lane+"-"+i;
+  const ids=new Set([id(3,0),id(3,42),id(3,5)]);
+  const before=[...ids];
+  for(let i=0;i<2;i++) {
+    const preview=selectedCommits(ids,tree.nodes,lanes);
+    assert.equal(preview.sourceLane,3);
+    assert.deepEqual(preview.commits.map(c=>c.oid),["3-42","3-5","3-0"]);
+    assert.deepEqual([...ids],before);
+  }
+  assert.equal(selectedCommits(new Set([...ids,id(4,0)]),tree.nodes,lanes),null);
+  const fit=fitView(780,540,tree,true);
+  assert.ok(fit.x+tree.width*fit.z<=780 && fit.y+tree.height*fit.z<=540);
+  console.log(alignMode, "6000 nodes, fit and selection OK",Math.round(performance.now()-start),"ms");
+}

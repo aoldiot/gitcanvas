@@ -228,6 +228,7 @@ fn main() {
             merge::apply_merge,
             merge::commit::preview_change,
             merge::commit::apply_change,
+            merge::commit::preview_batch_pick,
             merge::commit::apply_batch_pick,
             conflict::conflict_files,
             conflict::resolve_and_apply,

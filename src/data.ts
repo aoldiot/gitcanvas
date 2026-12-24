@@ -14,6 +14,8 @@ export type BranchDiff = {
   behind: number;
   extra: Commit[];
   missing: Commit[];
+  files: number;
+  equivalent: string[] | null;
 };
 export const colors = ["#8b7aff", "#389afc", "#f49b46", "#20bc93", "#df77bc"];
 

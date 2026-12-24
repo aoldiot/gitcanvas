@@ -22,6 +22,9 @@ pub struct BranchDiff {
     pub behind: usize,
     pub extra: String,
     pub missing: String,
+    pub files: usize,
+    pub equivalent: Option<Vec<String>>,
+    pub tips: [String; 2],
 }
 
 fn check_branch_ref(p: &str, name: &str) -> Result<String, String> {
@@ -40,10 +43,7 @@ fn ahead_behind(p: &str, base_ref: &str, target_ref: &str) -> Result<(usize, usi
         return Ok((0, 0));
     }
     let range = format!("{base_ref}...{target_ref}");
-    let out = git(
-        p,
-        &["rev-list", "--cherry-pick", "--left-right", "--count", &range],
-    )?;
+    let out = git(p, &["rev-list", "--left-right", "--count", &range])?;
     let mut parts = out.split_whitespace();
     let behind = parts
         .next()
@@ -68,6 +68,13 @@ pub(crate) fn compare_ids(p: &str, base: &str, target: &str) -> Result<(usize, u
 pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff, String> {
     let base_ref = check_branch_ref(p, base)?;
     let target_ref = check_branch_ref(p, target)?;
+    // Resolve both names before reading counts, logs or trees.
+    let base_ref = git(p, &["rev-parse", "--verify", &base_ref])?
+        .trim()
+        .to_owned();
+    let target_ref = git(p, &["rev-parse", "--verify", &target_ref])?
+        .trim()
+        .to_owned();
     let (ahead, behind) = ahead_behind(p, &base_ref, &target_ref)?;
     let range = format!("{base_ref}...{target_ref}");
     let extra = if ahead > 0 {
@@ -76,7 +83,6 @@ pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff,
             &[
                 "log",
                 "--no-show-signature",
-                "--cherry-pick",
                 "--right-only",
                 "--topo-order",
                 "-40",
@@ -94,7 +100,6 @@ pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff,
             &[
                 "log",
                 "--no-show-signature",
-                "--cherry-pick",
                 "--left-only",
                 "--topo-order",
                 "-40",
@@ -106,7 +111,46 @@ pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff,
     } else {
         String::new()
     };
+    let files = git(
+        p,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--name-only",
+            "-z",
+            &base_ref,
+            &target_ref,
+            "--",
+        ],
+    )?
+    .bytes()
+    .filter(|b| *b == 0)
+    .count();
+    let equivalent = if extra.is_empty() || missing.is_empty() {
+        Some(vec![])
+    } else {
+        let ids = |raw: &str| {
+            raw.lines()
+                .map(|line| line.split('\0').next().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let a = ids(&extra);
+        let b = ids(&missing);
+        let all = [a.clone(), b.clone()].concat();
+        crate::patch_map(p, &all).ok().map(|map| {
+            all.into_iter()
+                .filter(|id| {
+                    let other = if a.contains(id) { &b } else { &a };
+                    map.get(id)
+                        .is_some_and(|key| other.iter().any(|o| map.get(o) == Some(key)))
+                })
+                .collect()
+        })
+    };
     Ok(BranchDiff {
+        files,
+        equivalent,
+        tips: [base_ref, target_ref],
         base: base.to_owned(),
         target: target.to_owned(),
         ahead,
@@ -126,11 +170,7 @@ pub async fn compare_tips(
 }
 
 #[tauri::command]
-pub async fn branch_diff(
-    path: String,
-    base: String,
-    target: String,
-) -> Result<BranchDiff, String> {
+pub async fn branch_diff(path: String, base: String, target: String) -> Result<BranchDiff, String> {
     run_blocking(move || diff_pair(&path, &base, &target)).await
 }
 

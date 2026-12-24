@@ -455,3 +455,21 @@ function topology(order: number[], logs: Record<number, Commit[]>, keyFor: (c: C
     height: maxY + 48,
   };
 }
+
+// A selection belongs to one source lane. Always replay in reverse log order,
+// even when patch alignment puts a newer commit below an older one.
+export function selectedCommits(ids: Set<string>, nodes: Map<string, Node>, logs: Record<number,Commit[]>) {
+  const picked = [...ids].map(id=>nodes.get(id));
+  const first = picked[0];
+  if (!first || picked.some(node=>node?.lane !== first.lane)) return null;
+  const oids = new Set(picked.map(n=>n!.commit.oid));
+  const commits = (logs[first.lane] ?? []).filter(c=>oids.has(c.oid)).reverse();
+  return commits.length === ids.size ? {sourceLane:first.lane,commits} : null;
+}
+
+export function fitView(width:number,height:number,tree:{width:number;height:number},all:boolean){
+  const room = Math.max(1,height-154);
+  const scale = Math.min(1.15,Math.max(1,width-36)/tree.width,room/tree.height);
+  const z = all ? scale : Math.max(0.78,scale);
+  return {z,x:Math.max(18,(width-tree.width*z)/2),y:66+Math.max(0,(room-tree.height*z)/2)};
+}
