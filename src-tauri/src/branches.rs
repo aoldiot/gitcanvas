@@ -12,6 +12,8 @@ pub enum BranchOp {
     Rename,
     Delete,
     ForceDelete,
+    DeleteWithWorktree,
+    ForceDeleteWithWorktree,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -174,6 +176,70 @@ pub async fn branch_diff(path: String, base: String, target: String) -> Result<B
     run_blocking(move || diff_pair(&path, &base, &target)).await
 }
 
+fn find_linked_worktree(p: &str, name: &str) -> Result<Option<(String, bool)>, String> {
+    let root = git(p, &["rev-parse", "--show-toplevel"])?;
+    let root_path = std::path::Path::new(root.trim_end_matches(['\r', '\n']));
+    let root_canon = std::fs::canonicalize(root_path).unwrap_or_else(|_| root_path.to_path_buf());
+
+    let raw = git(p, &["worktree", "list", "--porcelain"])?;
+    let target_ref = format!("refs/heads/{name}");
+    let mut cur_path = String::new();
+    let mut cur_branch = String::new();
+    let mut cur_prunable = false;
+
+    let check_entry = |wt: &str, br: &str, prunable: bool| -> Option<(String, bool)> {
+        if wt.is_empty() || br != target_ref {
+            return None;
+        }
+        let wt_p = std::path::Path::new(wt);
+        let wt_canon = std::fs::canonicalize(wt_p).unwrap_or_else(|_| wt_p.to_path_buf());
+        if wt_canon == root_canon {
+            return None;
+        }
+        Some((wt.to_owned(), prunable || !wt_p.exists()))
+    };
+
+    for line in raw.lines() {
+        if line.is_empty() {
+            if let Some(found) = check_entry(&cur_path, &cur_branch, cur_prunable) {
+                return Ok(Some(found));
+            }
+            cur_path.clear();
+            cur_branch.clear();
+            cur_prunable = false;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            cur_path = rest.trim().to_owned();
+        } else if let Some(rest) = line.strip_prefix("branch ") {
+            cur_branch = rest.trim().to_owned();
+        } else if line.starts_with("prunable") {
+            cur_prunable = true;
+        }
+    }
+    Ok(check_entry(&cur_path, &cur_branch, cur_prunable))
+}
+
+fn remove_linked_worktree(p: &str, wt_path: &str, is_prunable: bool, force: bool) -> Result<(), String> {
+    if is_prunable || !std::path::Path::new(wt_path).exists() {
+        git(p, &["worktree", "prune"])?;
+        return Ok(());
+    }
+    let res = if force {
+        git(p, &["worktree", "remove", "--force", wt_path])
+    } else {
+        git(p, &["worktree", "remove", wt_path])
+    };
+    res.map_err(|e| {
+        if !force && (e.contains("modified") || e.contains("untracked") || e.contains("--force")) {
+            format!("工作树 {wt_path} 内存在未提交或未跟踪文件，无法安全移除。如确认丢弃，请勾选「强制删除」后点击「移除 Worktree 并删除分支」。")
+        } else {
+            format!("移除工作树 {wt_path} 失败：{e}")
+        }
+    })?;
+    Ok(())
+}
+
 pub(crate) fn run(
     p: &str,
     op: BranchOp,
@@ -225,10 +291,24 @@ pub(crate) fn run(
             clean(p)?;
             git(p, &["branch", "-m", "--", name, new])?;
         }
-        BranchOp::Delete => {
+        BranchOp::Delete | BranchOp::DeleteWithWorktree => {
+            let remove_wt = matches!(op, BranchOp::DeleteWithWorktree);
             let (current, head) = clean(p)?;
             if current == name {
                 return Err("无法删除当前分支，请先切换到其他分支。".into());
+            }
+            if let Some((wt_path, is_prunable)) = find_linked_worktree(p, name)? {
+                if remove_wt {
+                    remove_linked_worktree(p, &wt_path, is_prunable, false)?;
+                } else if is_prunable {
+                    return Err(format!(
+                        "分支 {name} 关联的工作树（worktree）目录已失效：{wt_path}，无法直接删除。请点击「移除 Worktree 并删除分支」清理残留记录并删除该分支。"
+                    ));
+                } else {
+                    return Err(format!(
+                        "分支 {name} 正被其他工作树（worktree）检出占用：{wt_path}，Git 禁止直接删除。如确认不再需要该工作树，请点击「移除 Worktree 并删除分支」。"
+                    ));
+                }
             }
             let is_ancestor = git(p, &["merge-base", "--is-ancestor", oid, &head]).is_ok();
             let same_tree = !is_ancestor && git(p, &["diff", "--quiet", &head, oid]).is_ok();
@@ -257,10 +337,24 @@ pub(crate) fn run(
                 git(p, &["branch", "-D", "--", name])?;
             }
         }
-        BranchOp::ForceDelete => {
+        BranchOp::ForceDelete | BranchOp::ForceDeleteWithWorktree => {
+            let remove_wt = matches!(op, BranchOp::ForceDeleteWithWorktree);
             let (current, _) = clean(p)?;
             if current == name {
                 return Err("无法删除当前分支，请先切换到其他分支。".into());
+            }
+            if let Some((wt_path, is_prunable)) = find_linked_worktree(p, name)? {
+                if remove_wt {
+                    remove_linked_worktree(p, &wt_path, is_prunable, true)?;
+                } else if is_prunable {
+                    return Err(format!(
+                        "分支 {name} 关联的工作树（worktree）目录已失效：{wt_path}，无法直接删除。请点击「移除 Worktree 并删除分支」清理残留记录并删除该分支。"
+                    ));
+                } else {
+                    return Err(format!(
+                        "分支 {name} 正被其他工作树（worktree）检出占用：{wt_path}，Git 禁止直接删除（即使强制删除也需先移除占用工作树）。如确认不再需要该工作树，请点击「移除 Worktree 并删除分支」。"
+                    ));
+                }
             }
             verify(p, name, oid)?;
             git(p, &["branch", "-D", "--", name])?;
@@ -392,4 +486,37 @@ pub(crate) fn list_unpushed(p: &str) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn unpushed_commits(path: String) -> Result<Vec<String>, String> {
     run_blocking(move || list_unpushed(&path)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn delete_branch_detects_and_removes_linked_worktree() {
+        let root = crate::conflict::scratch().unwrap();
+        let repo = root.join("repo");
+        let wt = root.join("wt-feature");
+        fs::create_dir_all(&repo).unwrap();
+        let p = repo.to_str().unwrap();
+        git(p, &["init", "-q"]).unwrap();
+        git(p, &["config", "user.name", "Tester"]).unwrap();
+        git(p, &["config", "user.email", "t@example.com"]).unwrap();
+        fs::write(repo.join("a.txt"), "hello\n").unwrap();
+        git(p, &["add", "."]).unwrap();
+        git(p, &["commit", "-m", "init"]).unwrap();
+        git(p, &["branch", "feat-wt"]).unwrap();
+        let oid = git(p, &["rev-parse", "refs/heads/feat-wt"]).unwrap().trim().to_owned();
+        git(p, &["worktree", "add", wt.to_str().unwrap(), "feat-wt"]).unwrap();
+
+        let err = run(p, BranchOp::Delete, "feat-wt", &oid, "", &oid).unwrap_err();
+        assert!(err.contains("worktree"), "unexpected err: {err}");
+
+        run(p, BranchOp::DeleteWithWorktree, "feat-wt", &oid, "", &oid).unwrap();
+        assert!(!wt.exists());
+        assert!(git(p, &["show-ref", "--verify", "--quiet", "refs/heads/feat-wt"]).is_err());
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }

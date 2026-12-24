@@ -123,7 +123,11 @@ export function BranchDialog({
     op === "switch" &&
     !!error &&
     /未提交|工作区|更改|uncommitted|local changes|clean|stash/i.test(error);
-  async function apply(stashFirst = false) {
+  const worktreeError =
+    op === "delete" &&
+    !!error &&
+    /worktree|工作树/i.test(error);
+  async function apply(stashFirst = false, removeWorktree = false) {
     if (busy) return;
     working(true);
     fail("");
@@ -134,9 +138,19 @@ export function BranchDialog({
           message: `切换至 ${branch.name} 前自动储藏`,
         });
       }
+      const effectiveOp =
+        op === "delete"
+          ? removeWorktree
+            ? force
+              ? "forcedeletewithworktree"
+              : "deletewithworktree"
+            : force
+              ? "forcedelete"
+              : "delete"
+          : op;
       await invoke("edit_branch", {
         path: repo,
-        op: op === "delete" && force ? "forcedelete" : op,
+        op: effectiveOp,
         name: branch.name,
         oid: branch.oid,
         new: name,
@@ -151,7 +165,9 @@ export function BranchDialog({
             : rows.find((b) => b.head)?.name,
         stashFirst
           ? `已自动储藏修改并切换到 ${branch.name}，请到「工作区 → 恢复」自行恢复文件`
-          : labels[op] + "成功",
+          : removeWorktree
+            ? `已移除占用工作树并删除分支 ${branch.name}`
+            : labels[op] + "成功",
       );
     } catch (e) {
       fail(String(e));
@@ -212,6 +228,11 @@ export function BranchDialog({
           提示：点击「储藏并切换」将自动储藏当前未提交的修改并切换分支。切换完成后，请自行前往「工作区 → 恢复」恢复文件。
         </p>
       )}
+      {worktreeError && (
+        <p className="stashReminder">
+          提示：点击「移除 Worktree 并删除分支」将先移除该独立工作树目录（或清理失效记录）以解除占用，再删除本地分支 {branch.name}。如该目录内有未提交修改，请勾选上方「强制删除」。
+        </p>
+      )}
       <div className="mergeActions">
         <button onClick={close} disabled={busy}>
           取消
@@ -220,9 +241,17 @@ export function BranchDialog({
           <button
             className="primary"
             disabled={!repo || busy}
-            onClick={() => void apply(true)}
+            onClick={() => void apply(true, false)}
           >
             {busy ? "执行中…" : "储藏并切换"}
+          </button>
+        ) : worktreeError ? (
+          <button
+            className="danger"
+            disabled={!repo || busy}
+            onClick={() => void apply(false, true)}
+          >
+            {busy ? "执行中…" : "移除 Worktree 并删除分支"}
           </button>
         ) : (
           <button
@@ -233,7 +262,7 @@ export function BranchDialog({
               (needsName && (!name.trim() || !!validation)) ||
               (branch.head && (op === "switch" || op === "delete"))
             }
-            onClick={() => void apply(false)}
+            onClick={() => void apply(false, false)}
           >
             {busy
               ? "执行中…"
