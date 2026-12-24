@@ -1,3 +1,4 @@
+import { invalidBranch } from "./workModel";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -25,6 +26,142 @@ function Notice({
     );
   if (error) return <pre role="alert">{error}</pre>;
   return info ? <p className="connectionNotice">{info}</p> : null;
+}
+
+export function CreateDialog({
+  close,
+  opened,
+}: {
+  close: () => void;
+  opened: (path: string) => void;
+}) {
+  const [parent, setParent] = useState("");
+  const [folder, setFolder] = useState("");
+  const [branch, setBranch] = useState("main");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const project = {
+    parent,
+    folder: folder.trim(),
+    branch: branch.trim(),
+    name: name.trim(),
+    email: email.trim(),
+  };
+  async function run(choose: boolean) {
+    if (busy) return;
+    setError("");
+    setBusy(choose ? "请选择保存目录…" : "正在创建仓库并提交 README.md…");
+    try {
+      if (choose) {
+        const path = await open({
+          directory: true,
+          multiple: false,
+          title: "选择项目保存目录",
+        });
+        if (path) setParent(path);
+      } else {
+        opened(await invoke<string>("create_repository", { project }));
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <Modal title="创建新仓库" busy={!!busy} close={close}>
+      <form
+        className="connectionForm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(false);
+        }}
+      >
+        <label>
+          仓库名称
+          <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            autoFocus
+            required
+            placeholder="新建文件夹名称"
+            disabled={!!busy}
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+          />
+        </label>
+        <label>
+          保存目录
+          <div>
+            <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              required
+              placeholder="选择或输入本地父目录"
+              disabled={!!busy}
+              value={parent}
+              onChange={(e) => setParent(e.target.value)}
+            />
+            <button type="button" disabled={!!busy} onClick={() => run(true)}>
+              <FolderOpen />
+              浏览
+            </button>
+          </div>
+        </label>
+        <label>
+          初始分支
+          <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            required
+            disabled={!!busy}
+            value={branch}
+            onChange={(e) => {setError("");setBranch(e.target.value);}}
+          />
+        </label>
+        <details>
+          <summary>首次提交身份（默认使用本机 Git 配置）</summary>
+          <label>
+            姓名
+            <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              disabled={!!busy}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label>
+            邮箱
+            <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              type="email"
+              disabled={!!busy}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </label>
+        </details>
+        <p>
+          {parent && project.folder && (
+            <>
+              将新建 {parent.replace(/\/+$/, "")}/{project.folder}
+              <br />
+            </>
+          )}
+          自动提交 README.md，仅在本地创建。
+        </p>
+        <Notice busy={busy} error={branch && invalidBranch(branch) ? "分支名无效" : error} />
+        <div className="mergeActions">
+          <button type="button" disabled={!!busy} onClick={close}>
+            取消
+          </button>
+          <button
+            type="submit"
+            className="primary"
+            disabled={
+              !!busy || !parent.trim() || !project.folder || invalidBranch(branch)
+            }
+          >
+            创建并打开
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 export function CloneDialog({
@@ -107,7 +244,7 @@ export function CloneDialog({
           <label>
             仓库地址
             <div>
-              <input
+              <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                 autoFocus
                 placeholder={urlHint}
                 disabled={!!busy}
@@ -148,7 +285,7 @@ export function CloneDialog({
           <label>
             保存目录
             <div>
-              <input
+              <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                 placeholder="选择或输入本地父目录"
                 value={parent}
                 disabled={!!busy}
@@ -166,7 +303,7 @@ export function CloneDialog({
           </label>
           <label>
             新建文件夹
-            <input
+            <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
               placeholder={folderName || "默认使用仓库名称"}
               value={folder}
               disabled={!!busy}
@@ -407,7 +544,7 @@ export function ConnectionDialog({
             {op === "add" && (
               <label>
                 远程名称
-                <input
+                <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   disabled={!!busy}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -418,7 +555,7 @@ export function ConnectionDialog({
             {op === "rename" && (
               <label>
                 新名称
-                <input
+                <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   disabled={!!busy}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
@@ -429,7 +566,7 @@ export function ConnectionDialog({
               <label>
                 {op === "push" ? "推送地址" : "获取地址"}
                 <div>
-                  <input
+                  <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                     disabled={!!busy}
                     placeholder={op === "push" ? "留空恢复为获取地址" : urlHint}
                     value={value}

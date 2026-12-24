@@ -1,3 +1,26 @@
+.projects {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.projects .repo {
+  min-width: 0;
+}
+.projects .addRepo {
+  flex: none;
+  padding: 6px;
+  border-radius: 7px;
+  background: var(--soft);
+}
+.projects .addRepo[aria-expanded="true"],
+.projects .addRepo:hover {
+  color: var(--accent);
+  background: var(--active, var(--soft));
+}
+.projects .addPicker {
+  width: 190px;
+  left: calc(100% - 30px);
+}
 .openActions,
 .connectionBar,
 .connectionForm label > div {
@@ -9,12 +32,12 @@
   flex-wrap: wrap;
   justify-content: center;
 }
-.openActions button:last-child {
+.openActions button:not(.primary) {
   padding: 8px 16px;
   background: var(--soft);
   border: 1px solid var(--line);
 }
-.openActions button:last-child:hover {
+.openActions button:not(.primary):hover {
   color: var(--accent);
 }
 .mergeDialog:has(.connectionForm) {
@@ -196,3 +219,128 @@
 .connectionEdits button {
   justify-content: center;
 }
+
+.mergeDialog:has(.scanPanel) {
+  width: 610px;
+  max-height: 92vh;
+  overflow: auto;
+}
+.scanPanel {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.scanLine,
+.scanItem,
+.scanItem label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.scanLine > span,
+.scanItem label,
+.scanItem span,
+.scanLine input {
+  flex: 1;
+  min-width: 0;
+}
+.scanLine > span,
+.scanItem span,
+.scanItem small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scanSummary, .scanItem small, .scanLine > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.scanLine button, .scanItem button {
+  padding: 7px 10px;
+  color: var(--accent);
+  background: var(--soft);
+}
+.scanProgress {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.scanProgress svg {
+  flex: none;
+  color: var(--accent);
+}
+.scanProgress button {
+  flex: none;
+  white-space: nowrap;
+  margin-left: auto;
+}
+.scanLine input {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.scanResults {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  max-height: min(42vh, 420px);
+  overflow: auto;
+}
+.scanItem, .scanResults p {
+  padding: 9px 12px;
+}
+.scanItem + .scanItem { border-top: 1px solid var(--line); }
+.scanItem label { cursor: pointer; }
+.scanItem input { accent-color: var(--accent); }
+.scanItem small { display: block; margin-top: 3px; }
+.scanPanel .mergeActions { margin-top: 2px; }
+.scanPanel .mergeActions button:first-child { margin-right: auto; }
+.scanItem label {
+  height: auto;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--text);
+}
+.scanItem label input[type="checkbox"] {
+  appearance: auto;
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.scanItem span small {
+  padding: 0;
+  background: none;
+  font-size: 11px;
+  font-weight: 400;
+}
+.projects .findRepo {
+  flex: none;
+  padding: 6px;
+  color: var(--muted);
+}
+.projects .findRepo[aria-expanded="true"] { color: var(--accent); }
+.repoSearchBar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  box-shadow: 0 0 0 7px var(--panel);
+}
+.repoSearchBar:focus-within { border-color: var(--accent); }
+.repoSearchBar input { flex: 1; }
+.repoMatch {
+  border-radius: 7px;
+  scroll-margin-top: 48px;
+}
+.repoMatch.chosen { background: var(--soft); color: var(--accent); }

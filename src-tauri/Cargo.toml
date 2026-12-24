@@ -8,3 +8,5 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = {version = "1", features = ["derive"] }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+sha2 = "0.11"

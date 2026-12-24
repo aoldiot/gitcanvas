@@ -102,8 +102,7 @@ pub struct Cloned {
     opened: bool,
 }
 
-fn clone_into(url: &str, parent: &str, folder: &str, branch: &str) -> Result<Cloned, String> {
-    validate_url(url)?;
+fn project_path(parent: &str, folder: &str) -> Result<String, String> {
     if folder.trim() != folder
         || folder.is_empty()
         || folder.contains(['/', '\\'])
@@ -116,8 +115,77 @@ fn clone_into(url: &str, parent: &str, folder: &str, branch: &str) -> Result<Clo
     if !Path::new(parent).is_absolute() || !Path::new(parent).is_dir() {
         return Err("请选择已有的本地目录。".into());
     }
-    let dest = Path::new(parent).join(folder);
-    let path = dest.to_str().ok_or("目录编码无效")?.to_owned();
+    Path::new(parent)
+        .join(folder)
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "目录编码无效".into())
+}
+
+fn reserve_project(dest: &str) -> Result<(), String> {
+    // Reserve only a new child directory. Never delete a user's pre-existing files on failure.
+    fs::create_dir(dest).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            "目标路径已存在，请更换文件夹名称。".to_string()
+        } else {
+            format!("无法创建项目目录：{e}")
+        }
+    })
+}
+
+#[derive(Deserialize)]
+pub struct NewProject {
+    parent: String,
+    folder: String,
+    branch: String,
+    name: String,
+    email: String,
+}
+
+fn create_project(project: NewProject) -> Result<String, String> {
+    let NewProject { parent, folder, branch, name, email } = project;
+    let path = project_path(&parent, &folder)?;
+    check_branch(&parent, &branch)?;
+    let mut args = Vec::new();
+    let user = format!("user.name={name}");
+    let mail = format!("user.email={email}");
+    if !name.is_empty() || !email.is_empty() {
+        if name.trim().is_empty() || email.trim().is_empty()
+            || name.chars().chain(email.chars()).any(char::is_control)
+        {
+            return Err("请同时填写提交人姓名和邮箱。".into());
+        }
+        args.extend(["-c", &user, "-c", &mail]);
+    }
+    if name.is_empty() {
+        // Check identity outside any enclosing repository before creating files.
+        git(&std::env::temp_dir().to_string_lossy(), &["var", "GIT_AUTHOR_IDENT"])
+            .map_err(|_| "未检测到 Git 身份，请填写提交人姓名和邮箱。")?;
+    }
+    reserve_project(&path)?;
+    let mut initialize = || -> Result<(), String> {
+        use std::io::Write;
+        git(&path, &["init", "-q", "-b", &branch])?;
+        let mut readme = fs::File::create_new(Path::new(&path).join("README.md"))
+            .map_err(|e| e.to_string())?;
+        writeln!(readme, "# {folder}").map_err(|e| e.to_string())?;
+        git(&path, &["add", "-f", "--", "README.md"])?;
+        args.extend(["commit", "-m", "初始化仓库", "--", "README.md"]);
+        git(&path, &args)?;
+        Ok(())
+    };
+    initialize().map_err(|e| format!("初始化未完成，已保留目录 {path}。\n{e}"))?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn create_repository(project: NewProject) -> Result<String, String> {
+    run_blocking(move || create_project(project)).await
+}
+
+fn clone_into(url: &str, parent: &str, folder: &str, branch: &str) -> Result<Cloned, String> {
+    validate_url(url)?;
+    let path = project_path(parent, folder)?;
     let mut args = vec!["clone", "--no-local", "--no-recurse-submodules"];
     if !branch.is_empty() {
         check_branch(parent, branch)?;
@@ -126,17 +194,10 @@ fn clone_into(url: &str, parent: &str, folder: &str, branch: &str) -> Result<Clo
         }
         args.extend(["--branch", branch]);
     }
-    // Reserve only a new child directory. Never delete a user's pre-existing files on failure.
-    fs::create_dir(&dest).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            "目标路径已存在，请更换文件夹名称。".to_string()
-        } else {
-            format!("无法创建项目目录：{e}")
-        }
-    })?;
+    reserve_project(&path)?;
     args.extend(["--", url, &path]);
     if let Err(e) = git_with_timeout(parent, &args, Duration::from_secs(1800)) {
-        let _ = fs::remove_dir(&dest);
+        let _ = fs::remove_dir(&path);
         return Err(format!(
             "克隆失败，请检查地址、权限及目标目录 {path}。\n{e}"
         ));
@@ -327,6 +388,30 @@ mod tests {
         .unwrap();
         git(&root.0, &["branch", "feat/test"]).unwrap();
         root
+    }
+
+    #[test]
+    fn create_and_open_project_without_overwriting_files() {
+        let parent = setup();
+        let create = |folder: &str, branch: &str| create_project(NewProject {
+            parent: parent.0.clone(),
+            folder: folder.into(),
+            branch: branch.into(),
+            name: "QA".into(),
+            email: "qa@example.org".into(),
+        });
+        assert!(create("../escape", "main").is_err());
+        assert!(create(".git", "main").is_err());
+        assert!(create("demo", "bad branch").is_err());
+        assert!(!Path::new(&parent.0).join("demo").exists());
+        let path = create("示例 项目", "dev").unwrap();
+        assert_eq!(git(&path, &["branch", "--show-current"]).unwrap().trim(), "dev");
+        assert_eq!(git(&path, &["show", "HEAD:README.md"]).unwrap(), "# 示例 项目\n");
+        assert!(git(&path, &["status", "--porcelain"]).unwrap().is_empty());
+        let file = Path::new(&path).join("README.md");
+        fs::write(&file, "keep").unwrap();
+        assert!(create("示例 项目", "main").is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "keep");
     }
 
     #[test]

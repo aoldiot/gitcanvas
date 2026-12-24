@@ -671,8 +671,72 @@ fn large_untracked_preview_is_bounded() {
     let mut text = "a".repeat(65535);
     text.push('中');
     fs::write(&path, text).unwrap();
-    fs::OpenOptions::new().write(true).open(path).unwrap().set_len(1 << 30).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
     let preview = crate::work::diff_file(&r.0, "large", false, true).unwrap();
     assert!(preview.contains("已截断") && !preview.contains('�'));
     assert!(preview.len() < 65700);
+}
+
+#[test]
+fn partial_stage_read_only_status_and_external_edits() {
+    use crate::work::{diff_file, inspect, update, Op};
+    let r = Repo::new();
+    let root = Path::new(&r.0);
+    let file = root.join("base");
+    let stage = |text: &str| {
+        fs::write(&file, text).unwrap();
+        r.run(&["add", "base"]);
+    };
+    stage("first\n");
+    fs::write(&file, "second\n").unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let expected = inspect(&r.0).unwrap();
+    assert!(expected.files.contains("MM base"));
+    assert_eq!(index, fs::read(root.join(".git/index")).unwrap());
+    assert!(diff_file(&r.0, "base", true, false)
+        .unwrap()
+        .contains("+first"));
+    assert!(diff_file(&r.0, "base", false, false)
+        .unwrap()
+        .contains("+second"));
+    stage("external\n");
+    fs::write(&file, "second\n").unwrap();
+    assert!(update(&r.0, &expected, Op::Commit, "stale").is_err());
+    update(&r.0, &inspect(&r.0).unwrap(), Op::Unstage, "base").unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "second\n");
+    stage("first\n");
+    fs::write(&file, "second\n").unwrap();
+    update(&r.0, &inspect(&r.0).unwrap(), Op::Commit, "index only").unwrap();
+    assert_eq!(r.run(&["show", "HEAD:base"]), "first");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "second\n");
+    fs::rename(&file, root.join("renamed")).unwrap();
+    let changes = inspect(&r.0).unwrap().files;
+    assert!(changes.contains(" D base") && changes.contains("?? renamed"));
+    assert!(diff_file(&r.0, "renamed", false, true)
+        .unwrap()
+        .contains("@@ -0,0 +1,1 @@"));
+}
+
+#[test]
+#[ignore = "manual status benchmark"]
+fn status_benchmark() {
+    let r = Repo::new();
+    let mut last = 0;
+    for count in [100, 500, 1000] {
+        for i in last..count {
+            fs::write(Path::new(&r.0).join(format!("new-{i}")), "value").unwrap();
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..5 {
+            let snap = crate::work::inspect(&r.0).unwrap();
+            assert_eq!(snap.files.split_terminator('\0').count(), count);
+        }
+        println!("{count} files {:?} average", start.elapsed() / 5);
+        last = count;
+    }
 }

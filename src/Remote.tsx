@@ -1,3 +1,4 @@
+import { invalidBranch } from "./workModel";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -100,15 +101,16 @@ export function RemoteDialog({
       {op === "checkout" && (
         <label>
           <GitBranch size={14} />
-          <input
+          <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
             autoFocus
             disabled={busy}
             placeholder="本地分支名"
             value={localName}
-            onChange={(e) => setLocalName(e.target.value)}
+            onChange={(e) => {setError("");setLocalName(e.target.value);}}
           />
         </label>
       )}
+      {op === "checkout" && localName && invalidBranch(localName) && <p role="alert">分支名无效</p>}
       {error && <p role="alert">{error}</p>}
       <div className="mergeActions">
         <button disabled={busy} onClick={close}>
@@ -116,7 +118,7 @@ export function RemoteDialog({
         </button>
         <button
           className={op === "delete" ? "danger" : "primary"}
-          disabled={!repo || busy || (op === "checkout" && !localName.trim())}
+          disabled={!repo || busy || (op === "checkout" && invalidBranch(localName))}
           onClick={apply}
         >
           {busy

@@ -1,7 +1,13 @@
+import { invalidBranch } from "./workModel";
+import { repositoryName, searchRepositories } from "./repositorySearch";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   FolderOpen,
+  Plus,
+  FolderPlus,
+  FolderSearch,
+  Search,
   Cloud,
   Download,
   Check,
@@ -109,6 +115,9 @@ export function BranchDialog({
     [busy, working] = useState(false),
     [error, fail] = useState("");
   const needsName = op === "create" || op === "rename";
+  const validation = !needsName || !name ? "" : invalidBranch(name)
+    ? "分支名无效，请使用如 feat/login 的名称。"
+    : rows.some(row => row.name === name) ? "分支名已存在。" : "";
   const start = base ?? branch;
   async function apply() {
     if (busy) return;
@@ -164,18 +173,18 @@ export function BranchDialog({
       {needsName && (
         <label>
           <GitBranch />
-          <input
+          <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
             autoFocus
             placeholder="新分支名，例如 feat/login"
             disabled={busy}
             value={name}
-            onChange={(e) => set(e.target.value)}
+            onChange={(e) => { set(e.target.value); fail(""); }}
           />
         </label>
       )}
       {op === "delete" && (
         <label className="groupCheck">
-          <input
+          <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
             type="checkbox"
             disabled={busy}
             checked={force}
@@ -185,7 +194,7 @@ export function BranchDialog({
         </label>
       )}
       {!repo && demoNote}
-      {error && <p role="alert">{error}</p>}
+      {(validation || error) && <p role="alert">{validation || error}</p>}
       <div className="mergeActions">
         <button onClick={close} disabled={busy}>
           取消
@@ -195,7 +204,7 @@ export function BranchDialog({
           disabled={
             !repo ||
             busy ||
-            (needsName && !name.trim()) ||
+            (needsName && (!name.trim() || !!validation)) ||
             (branch.head && (op === "switch" || op === "delete"))
           }
           onClick={apply}
@@ -426,8 +435,12 @@ export function ProjectAvatar({ name }: { name: string }) {
 export function Projects({
   repo,
   recent,
+  saved,
+  scan,
+  removeSaved,
   load,
   choose,
+  create,
   clone,
   manageRemotes,
   forget,
@@ -435,21 +448,59 @@ export function Projects({
 }: {
   repo: string;
   recent: string[];
+  saved: string[];
+  scan: () => void;
+  removeSaved: (p: string) => void;
   load: (p: string) => void;
   choose: () => void;
+  create: () => void;
   clone: () => void;
   manageRemotes: () => void;
   forget: (p: string) => void;
   busy: boolean;
 }) {
-  const [visible, toggle] = useState(false),
+  const [query, search] = useState("");
+  const [visible, toggle] = useState<false | "projects" | "add" | "search">(
+      false,
+    ),
     ref = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const searching =
+    visible === "search" || (visible === "projects" && !!query.trim());
+  const matches = searching
+    ? searchRepositories([...new Set([...recent, ...saved])], query, (p) => p)
+    : [];
+  function startSearch() {
+    search("");
+    setActive(0);
+    toggle("search");
+    input.current?.focus();
+  }
+  useEffect(() => {
+    if (searching)
+      ref.current
+        ?.querySelector(".repoMatch.chosen")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [active, searching, query]);
   useEffect(() => {
     function outside(e: PointerEvent) {
       if (!ref.current?.contains(e.target as Node)) toggle(false);
     }
     function escape(e: KeyboardEvent) {
+      if (e.isComposing) return;
       if (e.key === "Escape") toggle(false);
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k" &&
+        !busy &&
+        !document.querySelector("dialog[open]") &&
+        !e.shiftKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        startSearch();
+      }
     }
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
@@ -457,59 +508,210 @@ export function Projects({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, []);
-  const name = (s: string) => s.split(/[\\/]/).pop() || "选择仓库";
+  }, [busy]);
+  const name = repositoryName;
+  function group(title: string, matches: string[], stored: boolean) {
+    return (
+      <>
+        <h4>
+          {title} · {matches.length}
+        </h4>
+        {matches.length ? (
+          matches.map((p) => (
+            <div className="projectItem" key={p}>
+              <button
+                title={p}
+                onClick={() => {
+                  toggle(false);
+                  load(p);
+                }}
+              >
+                <ProjectAvatar name={name(p)} />
+                <span>
+                  {name(p)}
+                  <small>{p}</small>
+                </span>
+                {p === repo && <Check />}
+              </button>
+              <button
+                title={stored ? "从已添加仓库移除" : "从最近项目移除"}
+                onClick={() => (stored ? removeSaved(p) : forget(p))}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))
+        ) : (
+          <p className="emptyDiff">暂无最近打开的仓库</p>
+        )}
+      </>
+    );
+  }
   return (
     <div ref={ref} className="projects">
       <button
         disabled={busy}
         className="repo"
         title={repo || "打开或切换本地仓库"}
-        aria-expanded={visible}
-        onClick={() => toggle(!visible)}
+        aria-expanded={visible === "projects"}
+        onClick={() => {
+          search("");
+          setActive(0);
+          toggle(visible === "projects" ? false : "projects");
+        }}
       >
         {repo ? <ProjectAvatar name={name(repo)} /> : <Box />}
-        <span>{name(repo)}</span>
+        <span>{repo ? name(repo) : "选择仓库"}</span>
         <ChevronDown size={14} />
       </button>
+      <button
+        className="addRepo"
+        title="新增仓库"
+        aria-label="新增仓库"
+        aria-expanded={visible === "add"}
+        disabled={busy}
+        onClick={() => toggle(visible === "add" ? false : "add")}
+      >
+        <Plus size={17} />
+      </button>
+      <button
+        className="findRepo"
+        title="搜索仓库 (⌘/Ctrl + K)"
+        aria-label="搜索仓库"
+        disabled={busy}
+        aria-expanded={visible === "search"}
+        onClick={() => (visible === "search" ? toggle(false) : startSearch())}
+      >
+        <Search size={16} />
+      </button>
       {visible && (
-        <div className="picker">
-          <button
-            onClick={() => {
-              toggle(false);
-              choose();
-            }}
-          >
-            <FolderOpen />
-            打开本地仓库
-          </button>
-          <button onClick={() => {toggle(false); clone();}}><Download/>克隆远程仓库</button>
-          {repo && <button onClick={() => {toggle(false); manageRemotes();}}><Cloud/>管理远程仓库</button>}
-          <h4>最近项目</h4>
-          {recent.length ? (
-            recent.map((p) => (
-              <div className="projectItem" key={p}>
-                <button
-                  title={p}
-                  onClick={() => {
+        <div className={visible === "add" ? "picker addPicker" : "picker"}>
+          {visible !== "add" && (
+            <div className="repoSearchBar">
+              <Search size={15} />
+              <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                type="search"
+                autoFocus
+                ref={input}
+                aria-label="搜索仓库名"
+                placeholder="模糊搜索仓库名"
+                value={query}
+                onChange={(e) => {
+                  search(e.target.value);
+                  setActive(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || !matches.length) return;
+                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setActive(
+                      (active +
+                        (e.key === "ArrowDown" ? 1 : -1) +
+                        matches.length) %
+                        matches.length,
+                    );
+                  } else if (e.key === "Enter" && matches[active]) {
+                    e.preventDefault();
                     toggle(false);
-                    load(p);
-                  }}
+                    load(matches[active]);
+                  }
+                }}
+              />
+              <small>⌘ / Ctrl K</small>
+            </div>
+          )}
+          {searching ? (
+            <>
+              <h4>
+                {query.trim() ? "匹配仓库" : "全部仓库"} · {matches.length}
+              </h4>
+              {matches.map((p, i) => (
+                <div
+                  key={p}
+                  className={
+                    "projectItem repoMatch" + (active === i ? " chosen" : "")
+                  }
                 >
-                  <ProjectAvatar name={name(p)} />
-                  <span>
-                    {name(p)}
-                    <small>{p}</small>
-                  </span>
-                  {p === repo && <Check />}
-                </button>
-                <button title="从最近项目移除" onClick={() => forget(p)}>
-                  <X size={14} />
-                </button>
-              </div>
-            ))
+                  <button
+                    title={p}
+                    onClick={() => {
+                      toggle(false);
+                      load(p);
+                    }}
+                  >
+                    <ProjectAvatar name={name(p)} />
+                    <span>
+                      {name(p)}
+                      <small>{p}</small>
+                    </span>
+                    {p === repo && <Check />}
+                  </button>
+                </div>
+              ))}
+              {!matches.length && (
+                <p className="emptyDiff">
+                  {query.trim()
+                    ? "没有匹配的仓库"
+                    : "暂无仓库，请先打开或扫描本地仓库"}
+                </p>
+              )}
+            </>
           ) : (
-            <p className="emptyDiff">暂无最近打开的仓库</p>
+            <>
+              <button
+                onClick={() => {
+                  toggle(false);
+                  choose();
+                }}
+              >
+                <FolderOpen />
+                打开本地仓库
+              </button>
+              <button
+                onClick={() => {
+                  toggle(false);
+                  create();
+                }}
+              >
+                <FolderPlus />
+                创建新仓库
+              </button>
+              <button
+                onClick={() => {
+                  toggle(false);
+                  clone();
+                }}
+              >
+                <Download />
+                克隆远程仓库
+              </button>
+              <button
+                onClick={() => {
+                  toggle(false);
+                  scan();
+                }}
+              >
+                <FolderSearch />
+                扫描本地仓库
+              </button>
+              {visible === "projects" && (
+                <>
+                  {repo && (
+                    <button
+                      onClick={() => {
+                        toggle(false);
+                        manageRemotes();
+                      }}
+                    >
+                      <Cloud />
+                      管理远程仓库
+                    </button>
+                  )}
+                  {group("最近项目", recent, false)}
+                  {!!saved.length && group("已添加仓库", saved, true)}
+                </>
+              )}
+            </>
           )}
         </div>
       )}
@@ -597,7 +799,7 @@ export function Work({ repo, close, refresh }: Omit<Props, "rows">) {
                 <p>工作区干净，没有待提交的更改。</p>
               )}
               <label>
-                <input
+                <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                   disabled={busy}
                   placeholder="填写提交信息"
                   value={message}

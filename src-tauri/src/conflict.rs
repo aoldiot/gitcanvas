@@ -182,7 +182,9 @@ pub(crate) fn scratch() -> Result<std::path::PathBuf, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    let path = std::env::temp_dir().join(format!("gitcanvas-{}-{id}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("gitcanvas-{}-{id}-{seq}", std::process::id()));
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {

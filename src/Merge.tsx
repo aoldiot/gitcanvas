@@ -1,3 +1,4 @@
+import { mergeLabel } from "./workModel";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GitMerge, X, AlertTriangle, Loader2 } from "lucide-react";
@@ -29,6 +30,7 @@ export function Merge({
   resolveConflict: (req: ConflictRequest) => void;
 }) {
   const { source, target } = pair;
+  const direction = mergeLabel(source.name, target.name);
   const request = {
     path: repo,
     source: source.name,
@@ -106,12 +108,18 @@ export function Merge({
       <div className="reviewDialogHead">
         <h3>
           <GitMerge size={16} />
-          合并预览：{source.name} → {target.name}
+          {direction}
           <i />
           <button title="关闭" disabled={working} onClick={close}>
             <X />
           </button>
         </h3>
+        <div className="reviewDialogMeta mergeDirection">
+          <strong>源 · {source.name}{plan?.current === source.name && "（当前）"}</strong>
+          <span>→</span>
+          <strong>目标 · {target.name}{plan?.current === target.name && "（当前）"}</strong>
+          {plan && ![source.name, target.name].includes(plan.current) && <small>当前 · {plan.current}</small>}
+        </div>
         <div className="reviewDialogMeta">
           {error ? (
             <span className="reviewAlert">
@@ -190,7 +198,7 @@ export function Merge({
         {allowed && (
           <button className="primary" disabled={working} onClick={apply}>
             {working ? <Loader2 size={14} className="spin" /> : <GitMerge size={14} />}
-            {working ? "正在合并…" : "确认合并"}
+            {working ? "正在合并…" : direction}
           </button>
         )}
       </div>

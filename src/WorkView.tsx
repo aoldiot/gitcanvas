@@ -1,3 +1,6 @@
+import { Modal } from "./Actions";
+import { WorkDiff } from "./WorkDiff";
+import { workFiles } from "./workModel";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -23,106 +26,7 @@ export type WorkSnapshot = {
   stashes: number;
 };
 
-type FileItem = {
-  path: string;
-  staged: boolean;
-  unstaged: boolean;
-  untracked: boolean;
-  code: string;
-};
-
-type SideRow =
-  | { kind: "hunk"; text: string }
-  | {
-      kind: "line";
-      leftNo?: number;
-      leftText: string;
-      leftType: "ctx" | "del" | "empty";
-      rightNo?: number;
-      rightText: string;
-      rightType: "ctx" | "add" | "empty";
-    };
-
-function parseSideBySide(diffText: string): SideRow[] {
-  const lines = diffText.split("\n");
-  const rows: SideRow[] = [];
-  let lNo = 0;
-  let rNo = 0;
-  let dels: Array<{ no: number; text: string }> = [];
-  let adds: Array<{ no: number; text: string }> = [];
-
-  const flushChanges = () => {
-    const n = Math.max(dels.length, adds.length);
-    for (let i = 0; i < n; i++) {
-      const d = dels[i];
-      const a = adds[i];
-      rows.push({
-        kind: "line",
-        leftNo: d?.no,
-        leftText: d ? d.text : "",
-        leftType: d ? "del" : "empty",
-        rightNo: a?.no,
-        rightText: a ? a.text : "",
-        rightType: a ? "add" : "empty",
-      });
-    }
-    dels = [];
-    adds = [];
-  };
-
-  for (const line of lines) {
-    if (
-      line.startsWith("diff --git ") ||
-      line.startsWith("index ") ||
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ")
-    ) {
-      continue;
-    }
-    if (line.startsWith("@@")) {
-      flushChanges();
-      const m = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-      if (m) {
-        lNo = Number(m[1]);
-        rNo = Number(m[2]);
-      }
-      rows.push({ kind: "hunk", text: line });
-      continue;
-    }
-    if (line.startsWith("-")) {
-      dels.push({ no: lNo++, text: line.slice(1) });
-    } else if (line.startsWith("+")) {
-      adds.push({ no: rNo++, text: line.slice(1) });
-    } else if (line.startsWith("\\ No newline")) {
-      continue;
-    } else {
-      flushChanges();
-      const text = line.startsWith(" ") ? line.slice(1) : line;
-      if (lNo === 0 && rNo === 0) {
-        // Fallback for non-hunk text (e.g. "(二进制文件...)" or "(无文本差异)")
-        rows.push({
-          kind: "line",
-          leftText: text,
-          leftType: "ctx",
-          rightText: text,
-          rightType: "ctx",
-        });
-      } else {
-        rows.push({
-          kind: "line",
-          leftNo: lNo++,
-          leftText: text,
-          leftType: "ctx",
-          rightNo: rNo++,
-          rightText: text,
-          rightType: "ctx",
-        });
-      }
-    }
-  }
-  flushChanges();
-  return rows;
-}
+type FileItem = ReturnType<typeof workFiles>[number];
 
 function splitPath(full: string) {
   const idx = full.lastIndexOf("/");
@@ -134,6 +38,8 @@ export function WorkView({
   repo,
   snapshot,
   readError,
+  refreshing,
+  updatedAt,
   reloadStatus,
   refreshRepo,
   pushAfterCommit,
@@ -141,68 +47,96 @@ export function WorkView({
   repo: string;
   snapshot?: WorkSnapshot;
   readError: string;
+  refreshing: boolean;
+  updatedAt: string;
   reloadStatus: () => Promise<void>;
   refreshRepo: (target?: string, message?: string) => Promise<void>;
   pushAfterCommit: () => Promise<void>;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [writing, setBusy] = useState(false);
+  const busy = writing || !!readError;
+  const [indexSide, setSide] = useState(false);
+  const [confirm, setConfirm] = useState<{
+    snapshot: WorkSnapshot;
+    push: boolean;
+  }>();
+
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [diffMode, setDiffMode] = useState<"split" | "unified">("split");
-  const [preview, setPreview] = useState<{snapshot: typeof snapshot; path: string; fingerprint: string} | null>(null);
+  const [preview, setPreview] = useState<{
+    snapshot: typeof snapshot;
+    path: string;
+    fingerprint: string;
+  } | null>(null);
   const [diffText, setDiffText] = useState("");
   const [diffLoading, setDiffLoading] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
 
-  const items: FileItem[] = useMemo(() => {
-    const raw = (snapshot?.files || "").split("\0").filter(Boolean);
-    return raw.map((row) => {
-      const x = row[0];
-      const y = row[1];
-      const untracked = x === "?" && y === "?";
-      const staged = !untracked && x !== " ";
-      const unstaged = untracked || y !== " ";
-      const code = untracked ? "U" : y !== " " ? y : x;
-      return {
-        path: row.slice(3),
-        staged,
-        unstaged,
-        untracked,
-        code,
-      };
-    });
-  }, [snapshot?.files]);
-
+  const items = useMemo(
+    () => workFiles(snapshot?.files || ""),
+    [snapshot?.files],
+  );
   const stagedItems = useMemo(() => items.filter((it) => it.staged), [items]);
-  const allStaged = items.length > 0 && items.every((it) => it.staged && !it.unstaged);
-  const selectedItem = items.find((it) => it.path === selectedPath) ?? null;
-
+  const unstagedItems = useMemo(
+    () => items.filter((it) => it.unstaged),
+    [items],
+  );
+  const selectedItem =
+    items.find(
+      (it) => it.path === selectedPath && (indexSide ? it.staged : it.unstaged),
+    ) ?? items.find((it) => it.path === selectedPath);
+  const staged =
+    !!selectedItem?.staged && (indexSide || !selectedItem.unstaged);
+  const [loadedPath, setLoadedPath] = useState("");
+  function select(path: string, side: boolean) {
+    setSelectedPath(path);
+    setSide(side);
+  }
+  const viewKey = selectedPath + ":" + staged;
+  const confirmStale =
+    confirm &&
+    (!snapshot ||
+      !!readError ||
+      confirm.snapshot.tree !== snapshot.tree ||
+      confirm.snapshot.branch !== snapshot.branch ||
+      confirm.snapshot.head !== snapshot.head ||
+      confirm.snapshot.files !== snapshot.files);
   useEffect(() => {
-    setPreview(null);
-    setConfirmDiscard(null);
-    setDiffText("");
+    if (selectedItem) setSide(staged);
+  }, [staged, selectedItem?.path]);
+  useEffect(() => {
+    if (!selectedItem) setPreview(null);
+
     if (!repo || !selectedItem) {
+      setDiffText("");
       setDiffLoading(false);
       return;
     }
     let live = true;
     setDiffLoading(true);
-    invoke<{text: string; fingerprint: string | null}>("file_diff", {
+    invoke<{ text: string; fingerprint: string | null }>("file_diff", {
       path: repo,
       file: selectedItem.path,
-      staged: selectedItem.staged && !selectedItem.unstaged,
+      staged,
       untracked: selectedItem.untracked,
     })
-      .then(({text, fingerprint}) => {
+      .then(({ text, fingerprint }) => {
         if (!live) return;
+        setLoadedPath(viewKey);
         setDiffText(text);
-        if (fingerprint) setPreview({snapshot, path: selectedItem.path, fingerprint});
+        if (fingerprint)
+          setPreview({ snapshot, path: selectedItem.path, fingerprint });
         else setDiffText(text + "\n无法核验文件内容，已禁用放弃操作。");
       })
       .catch((e) => {
-        if (live) setDiffText("读取差异失败：" + String(e));
+        if (live) {
+          setPreview(null);
+          setLoadedPath(viewKey);
+          setDiffText("读取差异失败：" + String(e));
+        }
       })
       .finally(() => {
         if (live) setDiffLoading(false);
@@ -213,13 +147,17 @@ export function WorkView({
   }, [
     repo,
     selectedItem?.path,
+    staged,
     selectedItem?.staged,
     selectedItem?.unstaged,
     selectedItem?.untracked,
     snapshot,
   ]);
 
-  const sideRows = useMemo(() => parseSideBySide(diffText), [diffText]);
+  useEffect(
+    () => setConfirmDiscard(null),
+    [selectedPath, staged, snapshot?.tree, preview?.fingerprint],
+  );
 
   async function run(
     op:
@@ -235,17 +173,27 @@ export function WorkView({
     alsoPush = false,
   ) {
     if (!snapshot || busy || !repo) return;
+    setConfirm(undefined);
     setBusy(true);
     setError("");
     setConfirmDiscard(null);
     try {
-      if (op === "discard" && (preview?.snapshot !== snapshot || preview.path !== value)) {
+      if (
+        op === "discard" &&
+        (preview?.snapshot !== snapshot || preview.path !== value)
+      ) {
         throw Error("请重新预览文件后再确认");
       }
-      await invoke("edit_work", { path: repo, expected: snapshot, op, value, fingerprint: preview?.fingerprint });
+      await invoke("edit_work", {
+        path: repo,
+        expected: snapshot,
+        op,
+        value,
+        fingerprint: preview?.fingerprint,
+      });
       if (op === "commit") {
         setMessage("");
-        setSelectedPath(null);
+        if (!selectedItem?.unstaged) setSelectedPath(null);
         await refreshRepo(snapshot.branch, "本地提交成功 · 未推送");
         if (alsoPush) await pushAfterCommit();
       } else {
@@ -254,29 +202,31 @@ export function WorkView({
       }
     } catch (e) {
       setError(String(e));
+      await reloadStatus();
     } finally {
       setBusy(false);
     }
   }
 
-  function openFileMenu(e: React.MouseEvent, item: FileItem) {
+  function openFileMenu(e: React.MouseEvent, item: FileItem, side: boolean) {
     e.preventDefault();
-    setSelectedPath(item.path);
+    select(item.path, side);
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
       items: [
         {
-          label: item.staged && !item.unstaged ? "取消暂存" : "暂存此文件",
+          label: side ? "取消暂存" : "暂存此文件",
           icon: <Check size={14} />,
           disabled: busy,
-          onClick: () =>
-            run(item.staged && !item.unstaged ? "unstage" : "stage", item.path),
+          onClick: () => run(side ? "unstage" : "stage", item.path),
         },
         {
           label: diffMode === "split" ? "切换为统一查看" : "切换为并排查看",
-          icon: diffMode === "split" ? <Rows3 size={14} /> : <Columns2 size={14} />,
-          onClick: () => setDiffMode(diffMode === "split" ? "unified" : "split"),
+          icon:
+            diffMode === "split" ? <Rows3 size={14} /> : <Columns2 size={14} />,
+          onClick: () =>
+            setDiffMode(diffMode === "split" ? "unified" : "split"),
         },
         {
           label: "复制文件路径",
@@ -288,12 +238,110 @@ export function WorkView({
           label: item.untracked ? "删除未跟踪文件…" : "回滚 / 放弃此文件更改…",
           icon: <RotateCcw size={14} />,
           danger: true,
-          disabled: busy || !item.unstaged,
+          disabled: busy || side || !item.unstaged,
           onClick: () => setConfirmDiscard(item.path),
         },
       ],
     });
   }
+
+  const fileGroups = useMemo(
+    () => (
+      <div className="workSections">
+        {items.length ? (
+          [false, true].map((side) => {
+            const group = side ? stagedItems : unstagedItems;
+            return (
+              <div key={String(side)} className="workGroup">
+                <div className="workGroupHead">
+                  <h4>
+                    {side ? "已暂存" : "未暂存"} ({group.length})
+                  </h4>
+                  <button
+                    disabled={busy || !group.length}
+                    onClick={() => run(side ? "unstageall" : "stageall")}
+                  >
+                    {side ? "全部取消暂存" : "全部暂存"}
+                  </button>
+                </div>
+                {group.map((item) => {
+                  const { name, dir } = splitPath(item.path);
+                  const isSel = selectedPath === item.path && side === staged;
+                  const code = side ? item.indexCode : item.workCode;
+                  return (
+                    <div
+                      key={item.path}
+                      onContextMenu={(e) => openFileMenu(e, item, side)}
+                      className={"workFile " + (isSel ? "selected" : "")}
+                    >
+                      <button
+                        className="workFileBtn"
+                        onClick={() => select(item.path, side)}
+                        title={item.path + " · 右键打开文件菜单"}
+                      >
+                        <code className={"st st-" + code}>{code}</code>
+                        <span className="workFileName">{name}</span>
+                        {dir && <small className="dirHint">{dir}</small>}
+                      </button>
+                      <button
+                        className="stageAction"
+                        disabled={busy}
+                        onClick={() =>
+                          run(side ? "unstage" : "stage", item.path)
+                        }
+                      >
+                        {side ? "取消暂存" : "暂存"}
+                      </button>
+                      {!side && isSel && confirmDiscard === item.path && (
+                        <div className="discardConfirm">
+                          <button
+                            className="danger"
+                            disabled={
+                              busy ||
+                              preview?.path !== item.path ||
+                              preview.snapshot !== snapshot
+                            }
+                            onClick={() => run("discard", item.path)}
+                          >
+                            确认放弃
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() => setConfirmDiscard(null)}
+                          >
+                            取消
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })
+        ) : (
+          <p className="emptyDiff">
+            {readError
+              ? "上次读取时没有更改，当前状态未知"
+              : "工作区干净，没有未提交的更改"}
+          </p>
+        )}
+      </div>
+    ),
+    [
+      items,
+      stagedItems,
+      unstagedItems,
+      selectedPath,
+      staged,
+      confirmDiscard,
+      preview,
+      snapshot,
+      diffMode,
+      busy,
+      readError,
+    ],
+  );
 
   if (!snapshot) {
     return (
@@ -303,10 +351,13 @@ export function WorkView({
             <strong>工作区读取失败</strong>
             <p>{readError}</p>
             <button onClick={() => void reloadStatus()}>
-              <RefreshCw size={15} />重新读取工作区
+              <RefreshCw size={15} />
+              重新读取工作区
             </button>
           </div>
-        ) : <p aria-live="polite">正在读取工作区…</p>}
+        ) : (
+          <p aria-live="polite">正在读取工作区…</p>
+        )}
       </article>
     );
   }
@@ -315,17 +366,10 @@ export function WorkView({
     <article className="workView">
       <div className="workLeft">
         <div className="workToolbar">
-          <label className="workCheckAll" title="全选 / 全不选（暂存 / 取消暂存）">
-            <input
-              type="checkbox"
-              disabled={busy || items.length === 0}
-              checked={allStaged}
-              onChange={() => run(allStaged ? "unstageall" : "stageall")}
-            />
-            <strong>
-              更改 ({items.length})
-            </strong>
-          </label>
+          <strong>更改 ({items.length})</strong>
+          <small>
+            {readError ? "已过期" : refreshing ? "刷新中…" : updatedAt}
+          </small>
           <i />
           <button
             disabled={busy || items.length === 0}
@@ -343,78 +387,33 @@ export function WorkView({
             <ArchiveRestore size={14} />
             恢复{snapshot?.stashes ? ` (${snapshot.stashes})` : ""}
           </button>
-          <button disabled={busy} title="刷新工作区状态" onClick={reloadStatus}>
+          <button
+            disabled={writing}
+            title="刷新工作区状态"
+            onClick={reloadStatus}
+          >
             <RefreshCw size={14} />
           </button>
         </div>
 
+        {readError && (
+          <p className="workError" role="alert">
+            {readError}
+            <button onClick={reloadStatus}>重试</button>
+          </p>
+        )}
         {error && (
           <p className="workError" role="alert">
             {error}
           </p>
         )}
 
-        <div className="workSections">
-          {items.length ? (
-            items.map((item) => {
-              const { name, dir } = splitPath(item.path);
-              const isChecked = item.staged && !item.unstaged;
-              const isSel = selectedPath === item.path;
-              return (
-                <div
-                  key={item.path}
-                  onContextMenu={(e) => openFileMenu(e, item)}
-                  className={"workFile " + (isSel ? "selected" : "")}
-                >
-                  <input
-                    type="checkbox"
-                    className="workFileCheck"
-                    disabled={busy}
-                    checked={isChecked}
-                    title={isChecked ? "取消暂存" : "勾选以暂存"}
-                    onChange={() =>
-                      run(isChecked ? "unstage" : "stage", item.path)
-                    }
-                  />
-                  <button
-                    className="workFileBtn"
-                    onClick={() => setSelectedPath(item.path)}
-                    title={item.path + " · 右键打开文件菜单"}
-                  >
-                    <code className={"st st-" + item.code}>{item.code}</code>
-                    <span className="workFileName">{name}</span>
-                    {dir && <small className="dirHint">{dir}</small>}
-                  </button>
-                  {confirmDiscard === item.path && (
-                    <div className="discardConfirm">
-                      <button
-                        className="danger"
-                        disabled={busy || preview?.path !== item.path || preview.snapshot !== snapshot}
-                        onClick={() => run("discard", item.path)}
-                      >
-                        确认放弃
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => setConfirmDiscard(null)}
-                      >
-                        取消
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          ) : (
-            <p className="emptyDiff">工作区干净，没有未提交的更改</p>
-          )}
-        </div>
-
+        {fileGroups}
         <div className="commitBox">
           <textarea
             rows={3}
             disabled={busy}
-            placeholder="填写提交信息（勾选上方文件即可提交）…"
+            placeholder="填写提交信息，仅提交已暂存内容…"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
           />
@@ -422,15 +421,15 @@ export function WorkView({
             <button
               className="primary"
               disabled={busy || !message.trim() || stagedItems.length === 0}
-              onClick={() => run("commit", message, false)}
+              onClick={() => setConfirm({ snapshot, push: false })}
             >
               <Check size={14} />
               提交 ({stagedItems.length})
             </button>
             <button
               disabled={busy || !message.trim() || stagedItems.length === 0}
-              onClick={() => run("commit", message, true)}
-              title="提交已勾选文件并推送到远程"
+              onClick={() => setConfirm({ snapshot, push: true })}
+              title="提交已暂存内容后预览推送"
             >
               <Upload size={14} />
               提交并推送
@@ -446,7 +445,7 @@ export function WorkView({
               <FileCode2 size={15} />
               <code title={selectedItem.path}>{selectedItem.path}</code>
               <small className="badge synced">
-                {selectedItem.staged && !selectedItem.unstaged
+                {staged
                   ? "已暂存"
                   : selectedItem.untracked
                     ? "新文件"
@@ -473,54 +472,13 @@ export function WorkView({
               </div>
             </div>
 
-            {diffMode === "split" ? (
-              <div className="splitDiffWrap">
-                <div className="splitDiffHead">
-                  <span>原版本 (HEAD)</span>
-                  <span>您的版本 (工作区)</span>
-                </div>
-                <div className="splitDiffBody">
-                  {sideRows.map((row, i) =>
-                    row.kind === "hunk" ? (
-                      <div key={i} className="splitHunk">
-                        {row.text}
-                      </div>
-                    ) : (
-                      <div key={i} className="splitRow">
-                        <div className={"splitCell " + row.leftType}>
-                          <span className="ln">{row.leftNo ?? ""}</span>
-                          <span className="code">{row.leftText || " "}</span>
-                        </div>
-                        <div className={"splitCell " + row.rightType}>
-                          <span className="ln">{row.rightNo ?? ""}</span>
-                          <span className="code">{row.rightText || " "}</span>
-                        </div>
-                      </div>
-                    ),
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="diffBody">
-                {diffText.split("\n").map((line, i) => {
-                  const cls =
-                    line.startsWith("+++") || line.startsWith("---")
-                      ? "diffMeta"
-                      : line.startsWith("@@")
-                        ? "diffHunk"
-                        : line.startsWith("+")
-                          ? "diffAdd"
-                          : line.startsWith("-")
-                            ? "diffDel"
-                            : "";
-                  return (
-                    <div key={i} className={"diffLine " + cls}>
-                      {line || " "}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <WorkDiff
+              key={selectedPath}
+              split={diffMode === "split"}
+              staged={staged}
+              pending={loadedPath !== viewKey}
+              text={loadedPath.startsWith(selectedPath + ":") ? diffText : ""}
+            />
           </>
         ) : (
           <div className="diffEmpty">
@@ -530,6 +488,36 @@ export function WorkView({
         )}
       </div>
 
+      {confirm && (
+        <Modal
+          title="确认提交已暂存内容"
+          close={() => setConfirm(undefined)}
+          busy={writing}
+        >
+          <p>本地分支 {confirm.snapshot.branch} · 仅提交以下文件的已暂存内容</p>
+          <pre>{message}</pre>
+          <pre>
+            {workFiles(confirm.snapshot.files)
+              .filter((it) => it.staged)
+              .map((it) => it.path + (it.unstaged ? " （仅暂存部分）" : ""))
+              .join("\n")}
+          </pre>
+          {confirm.push && <p>提交完成后将打开推送预览。</p>}
+          {confirmStale && (
+            <p role="alert">工作区或暂存区已变化，请关闭并重新核对。</p>
+          )}
+          <div className="mergeActions">
+            <button onClick={() => setConfirm(undefined)}>取消</button>
+            <button
+              disabled={busy || confirmStale || refreshing}
+              className="primary"
+              onClick={() => run("commit", message, confirm.push)}
+            >
+              确认提交
+            </button>
+          </div>
+        </Modal>
+      )}
       {ctxMenu && <ContextMenu menu={ctxMenu} close={() => setCtxMenu(null)} />}
     </article>
   );

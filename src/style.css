@@ -481,7 +481,7 @@ u {
   border-radius: 50%;
 }
 dialog,
-[role="status"] {
+.noticeToast {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
@@ -500,7 +500,9 @@ p {
   line-height: 1.7;
   color: var(--muted);
 }
-[role="status"] {
+.noticeToast {
+  z-index: 6;
+  pointer-events: none;
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -840,10 +842,6 @@ button:disabled {
 }
 .commit {
   cursor: grab;
-}
-[role="status"] {
-  z-index: 6;
-  pointer-events: none;
 }
 .fileList {
   max-height: 42vh;
@@ -2747,3 +2745,69 @@ header .projects {
   .undoZones { max-width: calc(100% - 12px); }
   .undoZones div { padding: 12px 8px; font-size: 12px; white-space: normal; }
 }
+
+.mergeDirection, .reviewDialog .conflictFooter {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.mergeDirection strong, .reviewDialog .conflictFooter button { min-width: 0; }
+.workView { grid-template-columns: clamp(270px, 30vw, 360px) minmax(0,1fr); }
+.workLeft { min-width: 0; }
+.workToolbar, .workView .diffHeader { flex-wrap: wrap; }
+.workView .workToolbar { padding: 8px; }
+.workView .workToolbar button { padding: 5px; }
+.workView .workFileName { flex: 0 1 auto !important; min-width: 0; }
+.workFile .dirHint { flex: 1; min-width: 0; }
+.workView .stageAction {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  padding: 5px 7px;
+}
+.workView .workGroupHead { background: var(--bg); border-radius: 6px; }
+.workView .workGroupHead button { color: var(--accent); }
+.workDiffHead {
+  display: grid;
+  position: relative;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--muted);
+  padding-bottom: 14px;
+}
+.workDiffHead span { padding: 5px 8px; }
+.workDiffHead input {
+  position: absolute;
+  bottom: 1px;
+  width: 60%;
+  left: 20%;
+  height: 12px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: col-resize;
+}
+.workPanes { flex: 1; display: grid; min-height: 0; }
+.workPane {
+  min-width: 0;
+  min-height: 0;
+  overflow: scroll;
+  user-select: text;
+  overflow-anchor: none;
+  font: 12px/21px ui-monospace, Menlo, monospace;
+}
+.workPane + .workPane { border-left: 1px solid var(--border); }
+.workCode {
+  height: 21px;
+  padding: 0;
+  white-space: pre;
+  width: max-content;
+  min-width: 100%;
+}
+.workCode .lineNos {
+  display: inline-flex;
+  position: sticky;
+  left: 0;
+  margin-right: 8px;
+  background: var(--soft);
+  user-select: none;
+}
+.lineNos b { width: 6ch; padding-right: 1ch; color: var(--muted); text-align: right; font-weight: 400; }

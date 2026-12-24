@@ -2,6 +2,7 @@
 mod branches;
 mod conflict;
 mod connections;
+mod scan;
 mod merge;
 mod remote;
 mod pull;
@@ -236,6 +237,9 @@ fn main() {
             remote::remote_info,
             remote::remote_action,
             connections::probe_repository,
+            connections::create_repository,
+            scan::scan_repositories,
+            scan::stop_scan,
             connections::clone_repository,
             connections::list_connections,
             connections::edit_connection,
@@ -256,6 +260,7 @@ fn main() {
             undo::undo_commit,
             undo::redo_commit,
             work::work_status,
+            work::watch_work,
             work::file_diff,
             work::edit_work
         ])

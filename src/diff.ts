@@ -10,11 +10,39 @@ export type SideRow =
       rightType: "ctx" | "add" | "empty";
     };
 
+export function unifiedRows(text: string) {
+  let left = 0,
+    right = 0,
+    inHunk = false;
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.map((text) => {
+    const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+    if (match) {
+      left = Number(match[1]);
+      right = Number(match[2]);
+      inHunk = true;
+    } else if (text.startsWith("diff --git ")) inHunk = false;
+    const type = !inHunk
+      ? "meta"
+      : text.startsWith("+")
+        ? "add"
+        : text.startsWith("-")
+          ? "del"
+          : text.startsWith(" ")
+            ? "ctx"
+            : "meta";
+    return {
+      text,
+      type,
+      leftNo: type === "del" || type === "ctx" ? left++ : undefined,
+      rightNo: type === "add" || type === "ctx" ? right++ : undefined,
+    };
+  });
+}
+
 export function parseSideBySide(diffText: string): SideRow[] {
-  const lines = diffText.split("\n");
   const rows: SideRow[] = [];
-  let lNo = 0;
-  let rNo = 0;
   let dels: Array<{ no: number; text: string }> = [];
   let adds: Array<{ no: number; text: string }> = [];
 
@@ -37,55 +65,28 @@ export function parseSideBySide(diffText: string): SideRow[] {
     adds = [];
   };
 
-  for (const line of lines) {
-    if (
-      line.startsWith("diff --git ") ||
-      line.startsWith("index ") ||
-      line.startsWith("--- ") ||
-      line.startsWith("+++ ") ||
-      line.startsWith("new file mode") ||
-      line.startsWith("deleted file mode")
+  for (const { text, type, leftNo, rightNo } of unifiedRows(diffText)) {
+    if (type === "del") dels.push({ no: leftNo!, text: text.slice(1) });
+    else if (type === "add") adds.push({ no: rightNo!, text: text.slice(1) });
+    else if (type === "ctx") {
+      flushChanges();
+      rows.push({
+        kind: "line",
+        leftNo,
+        rightNo,
+        leftType: "ctx",
+        rightType: "ctx",
+        leftText: text.slice(1),
+        rightText: text.slice(1),
+      });
+    } else if (
+      text &&
+      !/^(diff --git |index |--- |\+\+\+ |new file mode|deleted file mode)/.test(
+        text,
+      )
     ) {
-      continue;
-    }
-    if (line.startsWith("@@")) {
       flushChanges();
-      const m = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-      if (m) {
-        lNo = Number(m[1]);
-        rNo = Number(m[2]);
-      }
-      rows.push({ kind: "hunk", text: line });
-      continue;
-    }
-    if (line.startsWith("-")) {
-      dels.push({ no: lNo++, text: line.slice(1) });
-    } else if (line.startsWith("+")) {
-      adds.push({ no: rNo++, text: line.slice(1) });
-    } else if (line.startsWith("\\ No newline")) {
-      continue;
-    } else {
-      flushChanges();
-      const text = line.startsWith(" ") ? line.slice(1) : line;
-      if (lNo === 0 && rNo === 0) {
-        rows.push({
-          kind: "line",
-          leftText: text,
-          leftType: "ctx",
-          rightText: text,
-          rightType: "ctx",
-        });
-      } else {
-        rows.push({
-          kind: "line",
-          leftNo: lNo++,
-          leftText: text,
-          leftType: "ctx",
-          rightNo: rNo++,
-          rightText: text,
-          rightType: "ctx",
-        });
-      }
+      rows.push({ kind: "hunk", text });
     }
   }
   flushChanges();

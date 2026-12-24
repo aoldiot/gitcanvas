@@ -1,3 +1,4 @@
+import { mergeLabel } from "./workModel";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -360,7 +361,7 @@ export function PullDialog({
             </label>
             <label>
               搜索分支
-              <input
+              <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
                 type="search"
                 placeholder="输入分支名"
                 disabled={disabled}
@@ -520,7 +521,7 @@ export function PullDialog({
       )}
       <div className="conflictFooter">
         <label className="groupCheck">
-          <input
+          <input autoCapitalize="none" autoCorrect="off" spellCheck={false}
             type="checkbox"
             checked={focus}
             disabled={writing}
@@ -546,7 +547,7 @@ export function PullDialog({
             disabled={!!busy || !preview?.result}
             onClick={() => void apply(false)}
           >
-            {cached ? "确认合并" : "确认拉取"}
+            {cached && options ? mergeLabel(source, options.current) : "确认拉取"}
           </button>
         )}
       </div>

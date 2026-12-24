@@ -1,4 +1,7 @@
-import { CloneDialog, ConnectionDialog } from "./Connections";
+import { useWorkStatus } from "./useWorkStatus";
+import { mergeLabel } from "./workModel";
+import { ScanDialog } from "./ScanDialog";
+import { CreateDialog, CloneDialog, ConnectionDialog } from "./Connections";
 import { RemoteCompare, useTracking } from "./RemoteCompare";
 import { PullDialog } from "./PullDialog";
 import { each, repositoryReads } from "./repository";
@@ -9,6 +12,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   GitBranch,
   FolderOpen,
+  FolderSearch,
   PanelRight,
   Search,
   RefreshCw,
@@ -57,7 +61,7 @@ import {
   type RemoteBranch,
   type RemoteInfo,
 } from "./Remote";
-import { WorkView, type WorkSnapshot } from "./WorkView";
+import { WorkView } from "./WorkView";
 import { ConflictMerge, type ConflictRequest } from "./ConflictMerge";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import Board from "./Board";
@@ -95,6 +99,7 @@ const reads = repositoryReads(
 
 function App() {
   const [pullOpen, setPullOpen] = useState<{initial?:{remote:string;name:string;cached?:string}}>();
+  const [createOpen, setCreateOpen] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
   const [comparison, setComparison] = useState<{local:Branch;remote:RemoteBranch}>();
@@ -108,9 +113,25 @@ function App() {
   const [remoteError, setRemoteError] = useState<{op: "push" | "fetch"; detail: string; remote?:string}>();
   const [pushChoices, setPushChoices] = useState<PushTarget[]>([]);
   const generation = useRef(0);
-  const workRequest = useRef(0);
+
   const remoteRequest = useRef(0);
   const activeRepo = useRef("");
+  const [scanRoot, setScanRoot] = useState("");
+  const [saved, setSaved] = useState<string[]>(() =>
+    JSON.parse(localStorage.getItem("savedRepositories") ?? "[]"),
+  );
+  function saveRepositories(paths: string[]) {
+    localStorage.setItem("savedRepositories", JSON.stringify(paths));
+    setSaved(paths);
+  }
+  async function chooseScanRoot() {
+    try {
+      const root = await open({ directory: true, multiple: false, title: "选择扫描目录" });
+      if (root) setScanRoot(root);
+    } catch (e) {
+      say(String(e));
+    }
+  }
   const [recent, remember] = useState<string[]>(() =>
     JSON.parse(localStorage.getItem("recent") ?? "[]"),
   );
@@ -156,8 +177,7 @@ function App() {
     redo_title: string;
     redo_count: number;
   } | null>(null);
-  const [workSnap, setWorkSnap] = useState<WorkSnapshot>();
-  const [workError, setWorkError] = useState("");
+  const {workSnap, workError, workTime, workLoading, reloadWork} = useWorkStatus(repo);
   const [rightTab, setRightTab] = useState<"compare" | "commit">("compare");
   const [left, L] = useState(true),
     [right, R] = useState(() => {
@@ -264,14 +284,13 @@ function App() {
 
       if (ticket !== generation.current) return;
       activeRepo.current = p;
-      ++workRequest.current;
+
       ++remoteRequest.current;
       setIntroduced(new Set());
       setPushPreview(undefined);
       setPushChoices([]);
       setRemoteInfo(null);
-      setWorkSnap(undefined);
-      setWorkError("");
+
       setCompare({});
       setDiff(null);
       remember((old) => [p, ...old.filter((v) => v !== p)].slice(0, 12));
@@ -307,20 +326,6 @@ function App() {
       }
     }
   }
-  async function reloadWork(p = repo) {
-    if (activeRepo.current !== p) return;
-    const id = ++workRequest.current;
-    setWorkError("");
-    setWorkSnap(undefined);
-    if (!p) return;
-    try {
-      const data = await invoke<WorkSnapshot>("work_status", { path: p });
-      if (id === workRequest.current) setWorkSnap(data);
-    } catch (e) {
-      if (id !== workRequest.current) return;
-      setWorkError(String(e) || "无法读取工作区，请重试");
-    }
-  }
   async function reloadRemote(p = repo) {
     if (activeRepo.current !== p) return;
     const id = ++remoteRequest.current;
@@ -348,10 +353,17 @@ function App() {
     }
   }
   useEffect(() => {
-    void reloadWork(repo);
+    void reloadWork();
     void reloadRemote(repo);
     void reloadUndo(repo);
   }, [repo, rows]);
+  // External checkouts and commits also invalidate canvas and push targets.
+  useEffect(() => {
+    if (!repo || !workSnap || workError || busy || document.querySelector("dialog[open]")) return;
+    if (current?.name !== workSnap.branch || current.oid !== workSnap.head) {
+      void load(repo, workSnap.branch);
+    }
+  }, [workSnap]);
   async function runUndoRedo(kind: "undo" | "redo") {
     if (!repo || busy) return;
     B(true);
@@ -500,7 +512,7 @@ function App() {
         ...(headBranch && headBranch.name !== row.name
           ? [
               {
-                label: `合并到当前分支 (${headBranch.name})`,
+                label: mergeLabel(row.name, headBranch.name),
                 icon: <GitMerge size={14} />,
                 disabled: busy,
                 onClick: () => merging({ source: row, target: headBranch }),
@@ -512,7 +524,7 @@ function App() {
         baseBranch.name !== headBranch?.name
           ? [
               {
-                label: `合并到基准分支 (${baseBranch.name})`,
+                label: mergeLabel(row.name, baseBranch.name),
                 icon: <GitMerge size={14} />,
                 disabled: busy,
                 onClick: () => merging({ source: row, target: baseBranch }),
@@ -541,7 +553,7 @@ function App() {
           onClick:()=>setPullOpen({initial:rb}),
         },
         {
-          label:"合并到当前分支…",icon:<GitMerge size={14}/>,disabled:busy||!current,
+          label:mergeLabel(rb.full, current?.name ?? "当前分支"),icon:<GitMerge size={14}/>,disabled:busy||!current,
           onClick:()=>setPullOpen({initial:{remote:rb.remote,name:rb.name,cached:rb.oid}}),
         },
         {
@@ -863,7 +875,11 @@ function App() {
           <Projects
             repo={repo}
             recent={recent}
+            saved={saved}
+            scan={chooseScanRoot}
+            removeSaved={p => saveRepositories(saved.filter(v => v !== p))}
             choose={choose}
+            create={() => setCreateOpen(true)}
             clone={()=>setCloneOpen(true)}
             manageRemotes={()=>setConnectionsOpen(true)}
             load={(p) => load(p)}
@@ -1204,12 +1220,14 @@ function App() {
                 <FolderOpen size={15} />
                 打开本地仓库
               </button>
+              <button onClick={() => setCreateOpen(true)}><Plus/>创建新仓库</button>
               <button onClick={()=>setCloneOpen(true)}><Download/>克隆远程仓库</button>
+              <button onClick={chooseScanRoot}><FolderSearch/>扫描本地仓库</button>
               </div>
-              {recent.length > 0 && (
+              {(recent.length > 0 || saved.length > 0) && (
                 <div className="emptyRecent">
-                  <h4>最近项目</h4>
-                  {recent.slice(0, 5).map((p) => {
+                  <h4>{recent.length ? "最近项目" : "已添加仓库"}</h4>
+                  {(recent.length ? recent : saved).slice(0, 5).map((p) => {
                     const label = p.split(/[\\/]/).pop() || p;
                     return (
                       <button key={p} onClick={() => load(p)}>
@@ -1231,7 +1249,9 @@ function App() {
           </article>
         )}
         {mode === "work" && (
-          <WorkView
+          <WorkView key={repo}
+            refreshing={workLoading}
+            updatedAt={workTime}
             repo={repo}
             snapshot={workSnap}
             readError={workError}
@@ -1329,7 +1349,7 @@ function App() {
                           }}
                         >
                           <GitMerge size={13} />
-                          合入 {base}
+                          {mergeLabel(base, b.name)}
                         </button>
                       )}
                       {diff && diff.ahead > 0 && (
@@ -1344,7 +1364,7 @@ function App() {
                           }}
                         >
                           <GitMerge size={13} />
-                          合并到 {base}
+                          {mergeLabel(b.name, base)}
                         </button>
                       )}
                     </div>
@@ -1609,10 +1629,10 @@ function App() {
           <button className="retryStatus" title={workError} onClick={() => void reloadWork()}>
             工作区读取失败 · 重试
           </button>
-        ) : !workSnap ? "正在读取工作区…" : workCount ? `未提交更改 ${workCount}` : "工作区干净"}
+        ) : !workSnap ? "正在读取工作区…" : `${workCount ? "未提交更改 "+workCount : "工作区干净"} · ${workLoading ? "刷新中…" : workTime}`}
         </>}
         <i />
-        {repo && workSnap && <u />}
+        {repo && workSnap && !workError && <u />}
         {repo ? "本地仓库" : "未打开仓库"}
         <em />
         GitCanvas
@@ -1708,9 +1728,25 @@ function App() {
           pair={pair}
           repo={repo}
           close={() => merging(null)}
-          refresh={(success) => load(repo, pair.target.name, success)}
+          refresh={(success) => load(repo, pair.target.name, success, success ? `已在本地${mergeLabel(pair.source.name, pair.target.name)} · 未推送` : undefined)}
           resolveConflict={(req) => setConflictReq(req)}
         />
+      )}
+      {scanRoot && (
+        <ScanDialog root={scanRoot} saved={saved} close={() => setScanRoot("")}
+          load={p => { setScanRoot(""); void load(p); }}
+          save={paths => {
+            saveRepositories([...new Set([...saved, ...paths])]);
+            setScanRoot("");
+            say(`已添加 ${paths.length} 个仓库，点击左上角仓库名称查看`);
+          }}
+        />
+      )}
+      {createOpen && (
+        <CreateDialog close={() => setCreateOpen(false)} opened={p => {
+          setCreateOpen(false);
+          void load(p, undefined, false, "已创建并打开仓库");
+        }} />
       )}
       {cloneOpen && <CloneDialog close={()=>setCloneOpen(false)} opened={p=>{
         setCloneOpen(false);
@@ -1772,7 +1808,7 @@ function App() {
           <span>{busyText}</span>
         </div>
       )}
-      {notice && !busy && <div role="status">{notice}</div>}
+      {notice && !busy && <div className="noticeToast" role="status">{notice}</div>}
     </main>
   );
 }

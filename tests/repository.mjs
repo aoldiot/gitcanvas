@@ -74,3 +74,13 @@ assert.equal(attempts, 2);
 console.log(
   "Repository priority, bounded concurrency, reuse, cancellation and retry OK",
 );
+
+const { searchRepositories } = await import("../src/repositorySearch.ts");
+const paths = ["/ips/foo", "/a/I-P-Service", "/a/web-ips", "/b/IPS-agent", "/a/ips", "/b/ips", "C:\\work\\智序工作台"];
+const find = query => searchRepositories(paths, query, path => path);
+assert.deepEqual(find(" Ips "), [paths[4], paths[5], paths[3], paths[2], paths[1]]);
+assert.deepEqual(find("智台"), [paths[6]]);
+assert.deepEqual(find("work/智"), [paths[6]]);
+assert.deepEqual(find("spi"), []);
+assert.deepEqual(find("  "), paths);
+console.log("Repository name ranking, abbreviations and explicit path filters OK");
