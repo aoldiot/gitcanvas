@@ -527,7 +527,12 @@ function App() {
       setBusyText("");
     }
   }
-  async function quickRemote(op: "fetch" | "push", choice?: PushTarget, fetchName?:string) {
+  async function quickRemote(
+    op: "fetch" | "push",
+    choice?: PushTarget,
+    fetchName?: string,
+    branchName?: string,
+  ) {
     if (activeRepo.current !== repo) return;
     if (!repo || busy || remoteBusy.current) {
       if (!repo) say("请先打开本地仓库");
@@ -538,15 +543,21 @@ function App() {
     setBusyText(
       op === "fetch"
         ? "正在获取远程分支更新…"
-        : choice ? `正在推送到 ${choice.remote}/${choice.destination}…` : "正在检查推送目标…",
+        : choice
+          ? `正在推送 ${choice.branch} 到 ${choice.remote}/${choice.destination}…`
+          : `正在检查 ${branchName ?? rows.find((r) => r.head)?.name ?? "当前分支"} 的推送目标…`,
     );
     try {
       const target = choice;
       if (op === "push" && !target) {
-        const options = await invoke<PushTarget[]>("push_targets", {path: repo});
+        const expectedBranch = branchName ?? rows.find((r) => r.head)?.name;
+        const options = await invoke<PushTarget[]>("push_targets", {
+          path: repo,
+          branch: branchName ?? null,
+        });
         if (activeRepo.current !== repo) return;
-        if (!options.length || options[0].branch !== rows.find(r=>r.head)?.name) {
-          throw Error("当前分支已变化，请刷新后重试");
+        if (!options.length || options[0].branch !== expectedBranch) {
+          throw Error("分支状态已变化，请刷新后重试");
         }
         if (options.length === 1) setPushPreview(options[0]);
         else setPushChoices(options);
@@ -629,6 +640,12 @@ function App() {
               else void quickPull();
             }
           },
+        },
+        {
+          label: "推送到远程 (Push)",
+          icon: <ArrowUpFromLine size={14} />,
+          disabled: busy,
+          onClick: () => void quickRemote("push", undefined, undefined, row.name),
         },
         {
           label: "重命名分支",
@@ -1494,7 +1511,7 @@ function App() {
                               title={`有 ${branchTracks[row.name].ahead} 个本地提交待推送`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (row.head) void quickRemote("push");
+                                void quickRemote("push", undefined, undefined, row.name);
                               }}
                             >
                               <ArrowUpRight size={14} />

@@ -230,10 +230,32 @@ pub(crate) fn run(
             if current == name {
                 return Err("无法删除当前分支，请先切换到其他分支。".into());
             }
-            git(p, &["merge-base", "--is-ancestor", oid, &head])
-                .map_err(|_| "此分支仍有未合入当前分支的提交，已阻止删除。如确认不再需要，可勾选「强制删除」后重试。")?;
+            let is_ancestor = git(p, &["merge-base", "--is-ancestor", oid, &head]).is_ok();
+            let same_tree = !is_ancestor && git(p, &["diff", "--quiet", &head, oid]).is_ok();
+            let cherry_out = if !is_ancestor && !same_tree {
+                git(p, &["cherry", &head, oid]).ok()
+            } else {
+                None
+            };
+            let cherry_merged = cherry_out
+                .as_deref()
+                .is_some_and(|out| !out.lines().any(|l| l.starts_with('+')));
+            if !is_ancestor && !same_tree && !cherry_merged {
+                let unmerged = cherry_out
+                    .as_deref()
+                    .map(|out| out.lines().filter(|l| l.starts_with('+')).count())
+                    .unwrap_or(0)
+                    .max(1);
+                return Err(format!(
+                    "分支 {name} 上仍有 {unmerged} 个未合入当前分支 {current} 的提交（与工作区无关），已阻止删除。如确认不再需要，可勾选「强制删除」后重试。"
+                ));
+            }
             verify(p, name, oid)?;
-            git(p, &["branch", "-d", "--", name])?;
+            if is_ancestor {
+                git(p, &["branch", "-d", "--", name])?;
+            } else {
+                git(p, &["branch", "-D", "--", name])?;
+            }
         }
         BranchOp::ForceDelete => {
             let (current, _) = clean(p)?;

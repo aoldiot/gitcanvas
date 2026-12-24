@@ -168,7 +168,22 @@ pub(crate) struct PushTarget {
 }
 
 pub(crate) fn targets(p: &str) -> Result<Vec<PushTarget>, String> {
-    let (branch, head) = crate::merge::ready(p)?;
+    targets_for(p, None)
+}
+
+pub(crate) fn targets_for(p: &str, branch_opt: Option<&str>) -> Result<Vec<PushTarget>, String> {
+    let (branch, head) = match branch_opt.filter(|s| !s.is_empty()) {
+        Some(name) => {
+            check_name(name, "分支名")?;
+            let reference = format!("refs/heads/{name}");
+            let oid = git(p, &["show-ref", "--verify", "--hash", &reference])
+                .map_err(|_| format!("本地分支 {name} 不存在"))?
+                .trim()
+                .to_owned();
+            (name.to_owned(), oid)
+        }
+        None => crate::merge::ready(p)?,
+    };
     let upstream = config(p, &format!("branch.{branch}.remote"))?;
     let merge = config(p, &format!("branch.{branch}.merge"))?;
     let preferred = config(p, &format!("branch.{branch}.pushRemote"))?
@@ -228,13 +243,16 @@ pub(crate) fn targets(p: &str) -> Result<Vec<PushTarget>, String> {
 }
 
 #[tauri::command]
-pub async fn push_targets(path: String) -> Result<Vec<PushTarget>, String> {
-    run_blocking(move || targets(&path)).await
+pub async fn push_targets(
+    path: String,
+    branch: Option<String>,
+) -> Result<Vec<PushTarget>, String> {
+    run_blocking(move || targets_for(&path, branch.as_deref())).await
 }
 
 pub(crate) fn push(p: &str, target: &PushTarget) -> Result<String, String> {
     let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
-    if !targets(p)?.contains(target) {
+    if !targets_for(p, Some(&target.branch))?.contains(target) {
         return Err("分支或推送配置已变化，请刷新后重试。".into());
     }
     let remote = &target.remote;
@@ -364,7 +382,7 @@ fn check_rev(rev: &str) -> Result<(), String> {
 }
 
 pub(crate) fn preview_push(p: &str, target: &PushTarget) -> Result<PushPreview, String> {
-    if !targets(p)?.contains(target) {
+    if !targets_for(p, Some(&target.branch))?.contains(target) {
         return Err("分支或推送配置已变化，请关闭后重新选择推送目标。".into());
     }
     let reference = format!("refs/remotes/{}/{}", target.remote, target.destination);
