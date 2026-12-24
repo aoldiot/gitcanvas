@@ -208,6 +208,8 @@ function App() {
     Record<string, { name: string; upstream: string; ahead: number; behind: number }>
   >({});
   const [unpushed, setUnpushed] = useState<Set<string>>(() => new Set());
+  const [inProgress, setInProgress] = useState<string | null>(null);
+  const [confirmAbort, setConfirmAbort] = useState(false);
   const autoFetchedRepos = useRef<Set<string>>(new Set());
   const [undoInfo, setUndoInfo] = useState<{
     branch: string;
@@ -393,11 +395,41 @@ function App() {
       setUndoInfo(null);
     }
   }
+  async function reloadInProgress(p = repo) {
+    if (!p) {
+      setInProgress(null);
+      return;
+    }
+    try {
+      setInProgress(await invoke<string | null>("repo_in_progress", { path: p }));
+    } catch {
+      setInProgress(null);
+    }
+  }
   useEffect(() => {
     void reloadWork();
     void reloadRemote(repo);
     void reloadUndo(repo);
+    void reloadInProgress(repo);
   }, [repo, rows]);
+  useEffect(() => {
+    if (repo) void reloadInProgress(repo);
+  }, [workError, workSnap]);
+  async function runAbortOperation() {
+    if (!repo || busy) return;
+    setConfirmAbort(false);
+    B(true);
+    setBusyText("正在终止未完成的操作…");
+    try {
+      const msg = await invoke<string>("abort_operation", { path: repo });
+      await Promise.all([load(repo, undefined, false, msg), reloadWork(), reloadInProgress(repo)]);
+    } catch (e) {
+      say(String(e));
+    } finally {
+      B(false);
+      setBusyText("");
+    }
+  }
   // External checkouts and commits also invalidate canvas and push targets.
   useEffect(() => {
     if (!repo || !workSnap || workError || busy || document.querySelector("dialog[open]")) return;
@@ -1374,6 +1406,26 @@ function App() {
           </button>
         </nav>
         <div className="headerRight" data-tauri-drag-region>
+          {inProgress && (
+            <>
+              <button
+                className="abortMergeBtn"
+                disabled={busy}
+                onClick={() => setConfirmAbort(true)}
+                title={`当前仓库正处于未完成的 ${inProgress} 状态，点击终止并恢复`}
+              >
+                <X size={15} />
+                {inProgress === "rebase"
+                  ? "终止变基"
+                  : inProgress === "cherry-pick"
+                    ? "终止挑选"
+                    : inProgress === "revert"
+                      ? "终止撤销"
+                      : "终止合并"}
+              </button>
+              <em />
+            </>
+          )}
           <button
             disabled={busy || !repo || !undoInfo?.can_undo}
             onClick={() => void runUndoRedo("undo")}
@@ -2133,6 +2185,37 @@ function App() {
         <em />
         GitCanvas
       </div>
+      {confirmAbort && inProgress && (
+        <Modal
+          title={
+            inProgress === "rebase"
+              ? "确认终止变基？"
+              : inProgress === "cherry-pick"
+                ? "确认终止挑选提交？"
+                : inProgress === "revert"
+                  ? "确认终止撤销提交？"
+                  : "确认终止合并？"
+          }
+          busy={busy}
+          close={() => setConfirmAbort(false)}
+        >
+          <p>
+            当前仓库正处于未完成的 <code>{inProgress}</code> 状态。终止后将放弃本次未完成的合并/冲突改动，并把工作区恢复到操作前的状态。
+          </p>
+          <div className="mergeActions">
+            <button disabled={busy} onClick={() => setConfirmAbort(false)}>
+              取消
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={() => void runAbortOperation()}
+            >
+              确认终止
+            </button>
+          </div>
+        </Modal>
+      )}
       {batch && <BatchPreview repo={repo} batch={batch} busy={busy} close={()=>setBatch(null)} apply={runBatchPick}/>}
       {batchError && (
         <Modal title="批量挑选中断" busy={false} close={() => setBatchError("")}>

@@ -361,6 +361,10 @@ code {
 .hand .node {
   cursor: grab;
 }
+.board:focus,
+.board:focus-visible {
+  outline: none;
+}
 .board:active {
   cursor: grabbing;
 }
@@ -3713,9 +3717,18 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   cursor: grabbing;
 }
 .minimapViewport {
-  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  fill: color-mix(in srgb, var(--accent) 20%, transparent);
   stroke: var(--accent);
-  stroke-width: 1.4;
+  stroke-width: 2;
+}
+.headerRight > button.abortMergeBtn {
+  background: light-dark(#fee2e2, #451a1a);
+  color: light-dark(#b91c1c, #fca5a5);
+  border: 1px solid light-dark(#fca5a5, #7f1d1d);
+  font-weight: 600;
+}
+.headerRight > button.abortMergeBtn:hover {
+  background: light-dark(#fecaca, #5c2020);
 }
 .minimapToggleBtn {
   padding: 5px 10px;

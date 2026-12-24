@@ -1025,8 +1025,8 @@ export default function Board({
       </div>}
       <div className="minimapWrap" onPointerDown={(e) => e.stopPropagation()}>
         {miniOpen ? (() => {
-          const MW = 176;
-          const MH = 112;
+          const MW = 240;
+          const MH = 156;
           const headerVals = [...tree.headers.values()];
           const minX = -20;
           const maxX = Math.max(tree.width + 40, 260);
@@ -1034,15 +1034,17 @@ export default function Board({
           const maxY = Math.max(tree.height + 60, 320);
           const worldW = Math.max(1, maxX - minX);
           const worldH = Math.max(1, maxY - minY);
-          const scale = Math.min((MW - 14) / worldW, (MH - 14) / worldH);
+          const scale = Math.min((MW - 16) / worldW, (MH - 16) / worldH);
           const offX = (MW - worldW * scale) / 2 - minX * scale;
           const offY = (MH - worldH * scale) / 2 - minY * scale;
           const toX = (wx: number) => wx * scale + offX;
           const toY = (wy: number) => wy * scale + offY;
-          const vpX = toX(-v.x / v.z);
-          const vpY = toY(-v.y / v.z);
-          const vpW = Math.max(14, (boardSize.w / v.z) * scale);
-          const vpH = Math.max(10, (boardSize.h / v.z) * scale);
+          const rawVpW = (boardSize.w / v.z) * scale;
+          const rawVpH = (boardSize.h / v.z) * scale;
+          const vpW = Math.min(MW - 4, Math.max(34, rawVpW));
+          const vpH = Math.min(MH - 4, Math.max(24, rawVpH));
+          const vpX = toX(-v.x / v.z) - (vpW - rawVpW) / 2;
+          const vpY = toY(-v.y / v.z) - (vpH - rawVpH) / 2;
           const panFromEvent = (e: React.PointerEvent<SVGSVGElement>) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const mx = e.clientX - rect.left;

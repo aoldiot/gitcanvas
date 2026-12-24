@@ -67,6 +67,57 @@ pub(crate) fn ready(p: &str) -> Result<(String, String), String> {
     }
     Ok((current, git(p, &["rev-parse", "HEAD"])?.trim().into()))
 }
+pub(crate) fn in_progress_state(p: &str) -> Result<Option<String>, String> {
+    let root = git(p, &["rev-parse", "--absolute-git-dir"])?;
+    let dir = Path::new(root.trim_end());
+    if dir.join("MERGE_HEAD").exists() {
+        return Ok(Some("merge".into()));
+    }
+    if dir.join("rebase-merge").exists() || dir.join("rebase-apply").exists() {
+        return Ok(Some("rebase".into()));
+    }
+    if dir.join("CHERRY_PICK_HEAD").exists() {
+        return Ok(Some("cherry-pick".into()));
+    }
+    if dir.join("REVERT_HEAD").exists() {
+        return Ok(Some("revert".into()));
+    }
+    Ok(None)
+}
+
+pub(crate) fn abort_in_progress(p: &str) -> Result<String, String> {
+    let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
+    match in_progress_state(p)?.as_deref() {
+        Some("merge") => {
+            git(p, &["merge", "--abort"])?;
+            Ok("已终止合并，工作区已恢复到合并前状态".into())
+        }
+        Some("rebase") => {
+            git(p, &["rebase", "--abort"])?;
+            Ok("已终止变基，分支已恢复到变基前状态".into())
+        }
+        Some("cherry-pick") => {
+            git(p, &["cherry-pick", "--abort"])?;
+            Ok("已终止挑选提交，工作区已恢复".into())
+        }
+        Some("revert") => {
+            git(p, &["revert", "--abort"])?;
+            Ok("已终止撤销提交，工作区已恢复".into())
+        }
+        _ => Err("当前没有正在进行的合并、变基或挑选操作。".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn repo_in_progress(path: String) -> Result<Option<String>, String> {
+    run_blocking(move || in_progress_state(&path)).await
+}
+
+#[tauri::command]
+pub async fn abort_operation(path: String) -> Result<String, String> {
+    run_blocking(move || abort_in_progress(&path)).await
+}
+
 pub(crate) fn clean(p: &str) -> Result<(String, String), String> {
     let state = ready(p)?;
     if !git(

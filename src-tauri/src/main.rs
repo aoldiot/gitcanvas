@@ -243,6 +243,8 @@ fn main() {
             branches::branch_diff,
             merge::preview_merge,
             merge::apply_merge,
+            merge::repo_in_progress,
+            merge::abort_operation,
             merge::commit::preview_change,
             merge::commit::apply_change,
             merge::commit::preview_batch_pick,
