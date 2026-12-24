@@ -118,7 +118,9 @@ function restore(repo: string, rows: Branch[]) {
   const keep = names
     .map((name) => rows.findIndex((b) => b.name === name))
     .filter((i) => i >= 0);
-  return keep.length ? keep : rows.slice(0, 5).map((_, i) => i);
+  if (keep.length) return keep;
+  const headIdx = rows.findIndex((b) => b.head);
+  return rows.length ? [headIdx >= 0 ? headIdx : 0] : [];
 }
 function restoreBase(repo: string, rows: Branch[]) {
   const saved = localStorage.getItem("base:" + repo);
@@ -1241,6 +1243,30 @@ function App() {
             onChange={(val) => chooseBase(val)}
             title="选择基准对比分支"
           />
+          <MultiSelect
+            icon={<GitCompareArrows size={13} />}
+            values={order
+              .map((idx) => rows[idx]?.name)
+              .filter((n): n is string => !!n && n !== base)}
+            placeholder="选择对比分支"
+            countPrefix="对比"
+            countSuffix="个分支"
+            options={rows
+              .filter((r) => r.name !== base)
+              .map((r) => ({ value: r.name, label: r.name }))}
+            onChange={(names) => {
+              const baseIdx = rows.findIndex((r) => r.name === base);
+              const next = [
+                ...(baseIdx >= 0 ? [baseIdx] : []),
+                ...names
+                  .map((n) => rows.findIndex((r) => r.name === n))
+                  .filter((idx) => idx >= 0 && idx !== baseIdx),
+              ];
+              setOrder(next.length ? next : [selected]);
+              locate((f) => f + 1);
+            }}
+            title="在画布中选择要与基准分支并排对比的其他分支"
+          />
           <em />
           <div className="alignSwitch">
             <button
@@ -1306,6 +1332,8 @@ function App() {
           icon={<User size={13} />}
           values={filterAuthors}
           placeholder="全部用户"
+          countPrefix="已选"
+          countSuffix="人"
           options={allAuthors.map((a) => ({ value: a, label: a }))}
           onChange={setFilterAuthors}
           title="按提交用户多选筛选"
@@ -1460,7 +1488,7 @@ function App() {
           <button
             disabled={busy || !repo || !remoteInfo || !order.length}
             onClick={previewUpdate}
-            title={`更新左侧勾选的 ${order.length} 个本地分支（仅快进）`}
+            title={`更新当前画布中的 ${order.length} 个本地分支（仅快进）`}
           >
             <CloudDownload size={15} />
             更新
@@ -1533,7 +1561,7 @@ function App() {
               </button>
               <h4>
                 本地分支 <i />
-                {order.length} / {rows.length}
+                {rows.length}
                 <button
                   disabled={busy || !b}
                   title="新建分支"
@@ -1555,17 +1583,16 @@ function App() {
                           (i === selected && mode !== "work" ? "current" : "")
                         }
                       >
-                        <input
-                          type="checkbox"
-                          style={{ accentColor: colors[i % 5] }}
-                          aria-label={"显示 " + row.name}
-                          checked={order.includes(i)}
-                          onChange={() => toggle(i)}
-                        />
                         <button
                           className="branch"
                           onClick={() => {
-                            pick(i);
+                            setBase(row.name);
+                            setDiff(null);
+                            setCompare({});
+                            select(i);
+                            setOutsideLog(undefined);
+                            I(0);
+                            setOrder([i]);
                             showPanel("compare");
                             M("canvas");
                             locate((f) => f + 1);

@@ -79,6 +79,8 @@ export function MultiSelect({
   values,
   options,
   placeholder,
+  countPrefix = "已选",
+  countSuffix = "项",
   onChange,
   title,
 }: {
@@ -86,6 +88,8 @@ export function MultiSelect({
   values: string[];
   options: SelectOption[];
   placeholder: string;
+  countPrefix?: string;
+  countSuffix?: string;
   onChange: (values: string[]) => void;
   title?: string;
 }) {
@@ -114,7 +118,7 @@ export function MultiSelect({
       ? placeholder
       : values.length === 1
         ? (options.find((o) => o.value === values[0])?.label ?? values[0])
-        : `已选 ${values.length} 人`;
+        : `${countPrefix} ${values.length} ${countSuffix}`;
 
   function toggle(val: string) {
     if (selectedSet.has(val)) {
