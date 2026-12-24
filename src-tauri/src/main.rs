@@ -215,12 +215,26 @@ async fn patch_ids(
     run_blocking(move || patch_map(&path, &ids)).await
 }
 
+#[tauri::command]
+fn open_project_home() -> Result<(), String> {
+    let status = Command::new("open")
+        .arg("https://github.com/aoldiot/gitcanvas")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("无法打开 GitHub 仓库".into())
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            open_project_home,
             branches,
             history,
             patch_ids,

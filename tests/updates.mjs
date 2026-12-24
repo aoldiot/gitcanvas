@@ -33,3 +33,16 @@ await assert.rejects(
 );
 await restartWhenIdle(async () => {});
 await assert.rejects(invoke("edit_work"), /重启/);
+
+import { releaseLines } from "../src/updateNotes.ts";
+
+assert.deepEqual(
+  releaseLines("\r\n- 新增：多选\r\n* 修复显示异常\n- 优化: 加载\n注意事项"),
+  [
+    { label: "新增", text: "多选" },
+    { label: "修复", text: "显示异常" },
+    { label: "优化", text: "加载" },
+    { label: "更新", text: "注意事项" },
+  ],
+);
+assert.deepEqual(releaseLines("  "), []);

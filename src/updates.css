@@ -1,0 +1,195 @@
+.settingsNav .projectHome {
+  margin-top: auto;
+  font-size: 12px;
+}
+.projectHome svg:last-child,
+.updateIdentity button,
+.updateTitle span {
+  margin-left: auto;
+}
+.settingsContent[data-tab="about"] {
+  --update-soft: color-mix(in srgb, var(--accent) 6%, var(--panel));
+  --update-border: color-mix(in srgb, var(--accent) 19%, var(--panel));
+  padding: 24px 27px 20px;
+  gap: 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.settingsContent[data-tab="about"] > * {
+  flex: none;
+}
+.updateIdentity,
+.updateTitle,
+.updateMeta,
+.updateHeading,
+.updateEntry {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.updateIdentity {
+  gap: 12px;
+}
+.updateIdentity img {
+  margin: -3px;
+}
+.updateIdentity b {
+  display: block;
+  font-size: 21px;
+  letter-spacing: -0.65px;
+  line-height: 1.3;
+  margin-bottom: 3px;
+}
+.updateMeta,
+.updateHeading span,
+.settingsFooter > span,
+.settingsFooter .skipUpdate {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.updateIdentity button,
+.settingsFooter button:not(.primary, .skipUpdate) {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.updateIdentity button {
+  padding: 7px 11px;
+  font-size: 13px;
+}
+.updateState {
+  border: 1px solid var(--update-border);
+  border-radius: 11px;
+  padding: 15px 17px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 94px;
+  gap: 9px;
+  background: var(--update-soft);
+  overflow-wrap: anywhere;
+}
+.updateTitle {
+  font-weight: 600;
+}
+.updateTitle svg,
+.updateTitle span {
+  color: var(--accent);
+}
+.updateState:is([data-phase="latest"], [data-phase="installed"]) svg {
+  color: light-dark(#08795b, #69d6b1);
+}
+.updateState:is([data-phase="failed"], [data-phase="checkFailed"]) svg,
+.updateState [role="alert"] {
+  color: light-dark(#b42730, #ff989f);
+}
+.updateState details {
+  font-size: 12px;
+  user-select: text;
+  max-height: 90px;
+  overflow: auto;
+}
+.updateState summary {
+  cursor: pointer;
+}
+.updateState progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--update-border);
+}
+.updateState progress::-webkit-progress-bar {
+  background: var(--update-border);
+}
+.updateState progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 6px;
+}
+.updateState progress:indeterminate {
+  appearance: auto;
+  accent-color: var(--accent);
+  height: 12px;
+}
+.updateMeta,
+.updateHeading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.updateEntry {
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 9px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.updateEntry span {
+  flex: none;
+  font-size: 11px;
+  padding: 1px 7px;
+  color: var(--accent);
+  background: var(--update-soft);
+  border-radius: 5px;
+}
+.updateEntry span[data-label="修复"] {
+  color: light-dark(#08795b, #69d6b1);
+  background: #14a68018;
+}
+.settingsContent .updateAuto {
+  margin-top: auto;
+  padding: 17px 0 0;
+  height: auto;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.updateAuto .updateMeta {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.updateAuto input {
+  appearance: none;
+  flex: none;
+  width: 35px;
+  height: 21px;
+  border-radius: 15px;
+  padding: 2px;
+  background: #aaaeba;
+  margin: 0;
+  cursor: pointer;
+}
+.updateAuto input:checked {
+  background: var(--accent);
+}
+.updateAuto input::before {
+  display: block;
+  content: "";
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform 0.15s;
+}
+.updateAuto input:checked::before {
+  transform: translateX(14px);
+}
+.settingsDialog .settingsFooter {
+  min-height: 60px;
+  justify-content: flex-end;
+  padding: 12px 20px;
+  flex-wrap: wrap;
+}
+.settingsFooter > span,
+.settingsFooter .skipUpdate {
+  margin-right: auto;
+}

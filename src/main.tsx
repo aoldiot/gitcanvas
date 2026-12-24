@@ -1271,7 +1271,7 @@ function App() {
             setShowUpdates(true);
             setSettingsOpen(true);
             updates.dismiss();
-          }}>{updates.installed ? "重启生效" : "发现新版本"}</button>}
+          }}>{updates.noticeText}</button>}
           <button title="设置 (⌘,)" onClick={() => setSettingsOpen(true)}>
             <Settings size={16} />
           </button>
@@ -2288,7 +2288,7 @@ function App() {
       )}
       {settingsOpen && (
         <SettingsDialog
-          updates={updates.panel}
+          updates={updates}
           showUpdates={showUpdates}
           settings={settings}
           update={setSettings}

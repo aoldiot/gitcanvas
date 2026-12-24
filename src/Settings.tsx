@@ -1,5 +1,9 @@
+import { isTauri, invoke } from "@tauri-apps/api/core";
+import type { useUpdates } from "./Updates";
 import { useEffect, useRef, useState } from "react";
 import {
+  Github,
+  ArrowUpRight,
   Info,
   Keyboard,
   Monitor,
@@ -62,7 +66,7 @@ export function SettingsDialog({
   update,
   close,
 }: {
-  updates: React.ReactNode;
+  updates: ReturnType<typeof useUpdates>;
   showUpdates: boolean;
   settings: AppSettings;
   update: (next: AppSettings) => void;
@@ -120,9 +124,30 @@ export function SettingsDialog({
             <Info size={15} />
             <span>关于与更新</span>
           </button>
+          <button
+            className="projectHome"
+            onClick={() => {
+              if (isTauri())
+                void invoke("open_project_home").catch(() =>
+                  window.alert(
+                    "无法打开仓库，请访问 https://github.com/aoldiot/gitcanvas",
+                  ),
+                );
+              else
+                window.open(
+                  "https://github.com/aoldiot/gitcanvas",
+                  "_blank",
+                  "noopener",
+                );
+            }}
+          >
+            <Github size={16} />
+            GitHub 仓库
+            <ArrowUpRight size={14} />
+          </button>
         </aside>
 
-        <div className="settingsContent">
+        <div className="settingsContent" data-tab={tab} key={tab}>
           {tab === "appearance" && (
             <>
               <h4>外观</h4>
@@ -222,23 +247,24 @@ export function SettingsDialog({
             </>
           )}
 
-          {tab === "about" && (
-            <>
-              {updates}
-              <p className="aboutText">GitCanvas · 可视化 Git 桌面客户端<br/>github.com/aoldiot/gitcanvas</p>
-            </>
-          )}
+          {tab === "about" && updates.panel}
         </div>
       </div>
 
       <div className="settingsFooter">
-        {tab === "appearance" && (
-          <button onClick={() => update(defaultSettings)}>恢复默认</button>
+        {tab === "about" ? (
+          updates.footer(close)
+        ) : (
+          <>
+            {tab === "appearance" && (
+              <button onClick={() => update(defaultSettings)}>恢复默认</button>
+            )}
+            <i />
+            <button className="primary" onClick={close}>
+              完成
+            </button>
+          </>
         )}
-        <i />
-        <button className="primary" onClick={close}>
-          完成
-        </button>
       </div>
     </dialog>
   );
