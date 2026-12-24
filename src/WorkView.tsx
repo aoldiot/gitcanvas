@@ -133,12 +133,14 @@ function splitPath(full: string) {
 export function WorkView({
   repo,
   snapshot,
+  readError,
   reloadStatus,
   refreshRepo,
   pushAfterCommit,
 }: {
   repo: string;
   snapshot?: WorkSnapshot;
+  readError: string;
   reloadStatus: () => Promise<void>;
   refreshRepo: (target?: string, message?: string) => Promise<void>;
   pushAfterCommit: () => Promise<void>;
@@ -293,10 +295,18 @@ export function WorkView({
     });
   }
 
-  if (!repo) {
+  if (!snapshot) {
     return (
       <article className="workView emptyWork">
-        <p>示例仓库只读。请从左上角打开本地 Git 仓库以管理本地修改、暂存区与提交。</p>
+        {readError ? (
+          <div role="alert">
+            <strong>工作区读取失败</strong>
+            <p>{readError}</p>
+            <button onClick={() => void reloadStatus()}>
+              <RefreshCw size={15} />重新读取工作区
+            </button>
+          </div>
+        ) : <p aria-live="polite">正在读取工作区…</p>}
       </article>
     );
   }

@@ -42,6 +42,7 @@ export function Merge({
     [error, fail] = useState(""),
     [working, busy] = useState(false);
 
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     const el = modal.current!;
     el.showModal();
@@ -72,7 +73,7 @@ export function Merge({
       live = false;
       el.close();
     };
-  }, []);
+  }, [attempt]);
 
   const allowed =
     plan && (plan.kind === "ff" || plan.kind === "merge") && !error;
@@ -86,6 +87,7 @@ export function Merge({
       void refresh(true);
     } catch (e) {
       fail("合并未按预期完成，请检查当前分支和工作区。\n" + String(e));
+      set(undefined);
       void refresh(false);
     } finally {
       busy(false);
@@ -154,7 +156,13 @@ export function Merge({
               <span>正在分析提交与文件变更…</span>
             </>
           ) : (
-            <span>无可合并的新提交</span>
+            error ? (
+              <button disabled={working} onClick={() => {
+                fail("");
+                setCommits([]);
+                retry(n => n + 1);
+              }}>重新预览</button>
+            ) : <span>无可合并的新提交</span>
           )}
         </div>
       )}

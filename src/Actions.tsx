@@ -73,6 +73,20 @@ export function Modal({
     </dialog>
   );
 }
+export function OperationError({ message, detail, retry }: {
+  message: string;
+  detail: string;
+  retry?: () => void;
+}) {
+  return (
+    <section className="operationError">
+      <p role="alert">{message}</p>
+      <details><summary>查看详情</summary><pre>{detail}</pre></details>
+      {retry && <button onClick={retry}>重新预览</button>}
+    </section>
+  );
+}
+
 const demoNote = <p>请先从左上角打开本地 Git 仓库后执行操作。</p>;
 const labels = {
   create: "创建分支",
@@ -194,7 +208,7 @@ export function BranchDialog({
     </Modal>
   );
 }
-const verbs = { pick: "挑选提交", revert: "撤销提交", restore: "恢复到此版本" };
+const verbs = { pick: "挑选提交", revert: "撤销提交", restore: "恢复整个分支到此版本" };
 export function ChangeDialog({
   repo,
   rows,
@@ -212,6 +226,7 @@ export function ChangeDialog({
   const [busy, working] = useState(false),
     [error, fail] = useState(""),
     [plan, set] = useState<Plan>();
+  const [attempt, retry] = useState(0);
   const args = {
     request: {
       path: repo,
@@ -236,7 +251,7 @@ export function ChangeDialog({
     return () => {
       live = false;
     };
-  }, [target, action]);
+  }, [target, action, attempt]);
   async function apply() {
     if (!plan || busy || plan.kind !== action) return;
     working(true);
@@ -258,7 +273,7 @@ export function ChangeDialog({
   }
   const conflict = plan?.kind === "conflict";
   return (
-    <Modal title="提交操作" close={close} busy={busy}>
+    <Modal title={verbs[action] + "预览"} close={close} busy={busy}>
       <div className="actionTabs">
         {(Object.keys(verbs) as Change["action"][]).map((key) => (
           <button
@@ -326,7 +341,8 @@ export function ChangeDialog({
       {!repo ? (
         demoNote
       ) : error ? (
-        <p role="alert">{error}</p>
+        <OperationError message={verbs[action] + "未完成，请检查分支和工作区。"}
+          detail={error} retry={() => { fail(""); retry(n => n + 1); }} />
       ) : !plan ? (
         <p>正在检查文件变化…</p>
       ) : plan.kind === "same" ? (

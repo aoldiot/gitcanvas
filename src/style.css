@@ -2515,3 +2515,137 @@ button:disabled {
 .conflictFooter .primary:hover {
   background: #7055df;
 }
+
+/* Keep the canvas usable even when restoring wide sidebars on a smaller display. */
+section:has(.left):has(.right) .left {
+  max-width: calc(42vw - 156px);
+}
+section:has(.left):has(.right) .right {
+  max-width: calc(58vw - 216px);
+}
+header {
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  white-space: nowrap;
+}
+.headerRight > button {
+  flex-shrink: 0;
+}
+.projects .repo {
+  width: 100%;
+}
+header .projects {
+  max-width: calc(100% - 38px);
+}
+@media (max-width: 1100px) {
+  .headerRight { gap: 2px; }
+  .headerRight > button { gap: 4px; padding-inline: 5px; }
+  nav button { padding-inline: 9px; }
+}
+.board { container-type: inline-size; }
+.baseBar, .batchBar {
+  width: max-content;
+  max-width: calc(100% - 32px);
+  white-space: nowrap;
+}
+.baseBar select, .batchBar select { min-width: 0; }
+.batchBar > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.batchBar > button { flex: none; }
+.shortcutHelp { display: none; }
+@container (max-width: 720px) {
+  .shortcutHelp {
+    display: block;
+    position: absolute;
+    bottom: 7px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 8;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  .shortcutHelp summary { cursor: pointer; padding: 4px 10px; }
+  .shortcutBar {
+    display: none;
+    z-index: 8;
+    bottom: 38px;
+    padding: 12px;
+    gap: 10px;
+    background: var(--card);
+    box-shadow: 0 4px 14px var(--shade);
+  }
+  .shortcutHelp[open] + .shortcutBar {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+  }
+  .baseBar em { display: none; }
+}
+@container (max-width: 520px) {
+  .baseBar { left: 8px; padding-inline: 6px; gap: 4px; }
+  .baseBar, .batchBar { max-width: calc(100% - 16px); }
+  .baseBar > span, .baseBar > button span { display: none; }
+  .baseBar select { flex: 1; }
+  .baseBar > button { flex: none; }
+  .batchBar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    width: calc(100% - 16px);
+    padding: 6px;
+    gap: 5px;
+  }
+  .batchBar > span { grid-column: 2 / -1; }
+  .batchBar select { grid-column: 1 / 3; }
+}
+.workView.emptyWork {
+  grid-template-columns: 1fr;
+  overflow: auto;
+}
+.emptyWork [role="alert"] {
+  max-width: min(100%, 480px);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.emptyWork [role="alert"] p { white-space: pre-wrap; }
+.emptyWork button, .retryStatus {
+  color: var(--accent);
+  background: var(--soft);
+}
+.retryStatus { font-size: inherit; padding: 3px 7px; }
+.emptyRepo { overflow: auto; justify-content: safe center; }
+.emptyRecent button span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.canvasOptions { position: relative; }
+.canvasOptions summary, .mergeDialog summary { cursor: pointer; }
+.canvasOptions > div {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 12px);
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 4px 14px var(--shade);
+}
+.ideaRowConflict.currentConflict { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mergeDialog .resolvedPreview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 42vh; overflow: auto; }
+.mergeDialog select.reviewFile { max-width: 100%; }
+.operationError { padding: 8px 14px; overflow: auto; flex: none; max-height: 26vh; }
+.operationError [role="alert"] { color: light-dark(#ad4118, #ffb093); }
+.operationError pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.operationError summary { cursor: pointer; }
+@container (max-width: 390px) {
+  .undoZones { max-width: calc(100% - 12px); }
+  .undoZones div { padding: 12px 8px; font-size: 12px; white-space: normal; }
+}

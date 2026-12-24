@@ -167,19 +167,51 @@ pub async fn apply_change(
     run_blocking(move || run_change(&request, &id, action, &plan)).await
 }
 
-pub(crate) fn run_batch_pick(r: &Request, ids: &[String]) -> Result<usize, String> {
+#[derive(Serialize, Debug)]
+pub struct BatchError {
+    pub message: String,
+    // Only set when the failed step left the target at the last verified commit.
+    pub resume: Option<(usize, String)>,
+}
+
+impl From<String> for BatchError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            resume: None,
+        }
+    }
+}
+
+impl From<&str> for BatchError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+pub(crate) fn run_batch_pick(r: &Request, ids: &[String]) -> Result<usize, BatchError> {
     if ids.is_empty() {
         return Err("请至少选择一个提交".into());
     }
     let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
     let p = &r.path;
     let (current, _) = validate(r)?;
+    if r.source == r.target {
+        return Err("来源和目标必须是不同分支".into());
+    }
+    let mut unique = std::collections::HashSet::new();
+    let mut steps = Vec::new();
     for id in ids {
         if id.len() != r.from.len() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("无效的提交 ID：{id}"));
+            return Err(format!("无效的提交 ID：{id}").into());
+        }
+        if !unique.insert(id.to_ascii_lowercase()) {
+            return Err(format!("重复提交：{}", &id[..8]).into());
         }
         git(p, &["merge-base", "--is-ancestor", id, &r.from])
-            .map_err(|_| format!("提交 {} 不在源分支 {} 中，请刷新。", &id[..7.min(id.len())], r.source))?;
+            .map_err(|_| format!("提交 {} 不在源分支 {} 中，请刷新。", &id[..8], r.source))?;
+        let parents = git(p, &["show", "-s", "--format=%P", id, "--"])?;
+        steps.push((id, parents.split_whitespace().count() > 1));
     }
     if current != r.target {
         git(
@@ -193,28 +225,58 @@ pub(crate) fn run_batch_pick(r: &Request, ids: &[String]) -> Result<usize, Strin
             ],
         )?;
     }
-    for id in ids {
+    let mut expected = (r.target.clone(), r.to.clone());
+    for (done, (id, merge)) in steps.into_iter().enumerate() {
+        let report = |reason: &str| {
+            BatchError::from(format!(
+            "目标 {} · 已成功 {done} 条，失败 {}，后续 {} 条未执行。\n已成功的提交保留，请勿重复挑选。\n{reason}",
+            r.target, &id[..8], ids.len() - done - 1
+        ))
+        };
+        if clean(p).as_ref() != Ok(&expected) {
+            return Err(report("目标分支或工作区已变化，请检查 Git 状态。"));
+        }
         let mut args = vec!["cherry-pick", "--no-edit"];
-        if git(p, &["show", "-s", "--format=%P", id, "--"])?
-            .split_whitespace()
-            .count()
-            > 1
-        {
+        if merge {
             args.extend(["-m", "1"]);
         }
         args.push(id);
         if let Err(e) = git(p, &args) {
-            let _ = git_output(p, &["cherry-pick", "--abort"]);
-            return Err(format!(
-                "批量挑选在提交 {} 处遇到冲突或错误，已自动回退该步。\n可单独拖拽此提交并使用三栏冲突对比解决。\n{e}",
-                &id[..7.min(id.len())]
-            ));
+            // Never abort an unrelated operation or reset earlier successful picks.
+            let pending = git(p, &["rev-parse", "--verify", "CHERRY_PICK_HEAD"]);
+            if pending.is_ok_and(|v| v.trim().eq_ignore_ascii_case(id))
+                && git(p, &["rev-parse", "HEAD"]).is_ok_and(|v| v.trim() == expected.1)
+                && git(p, &["symbolic-ref", "HEAD"])
+                    .is_ok_and(|v| v.trim() == format!("refs/heads/{}", r.target))
+            {
+                if let Err(abort) = git(p, &["cherry-pick", "--abort"]) {
+                    return Err(report(&format!(
+                        "中止失败，请检查 git status。{abort}\n{e}"
+                    )));
+                }
+            }
+            let restored = clean(p).as_ref() == Ok(&expected);
+            let state = if restored {
+                "工作区已恢复至本步开始前。"
+            } else {
+                "工作区或分支状态未恢复，请先检查 git status。"
+            };
+            let mut error = report(&format!("{state}\n{e}"));
+            if restored {
+                error.resume = Some((done, expected.1));
+            }
+            return Err(error);
         }
+        let next = git(p, &["rev-parse", "HEAD"]).map_err(|e| report(&e))?;
+        if next.trim() == expected.1 {
+            return Err(report("Git 未生成新提交，请核对目标分支。"));
+        }
+        expected.1 = next.trim().to_owned();
     }
     Ok(ids.len())
 }
 
 #[tauri::command]
-pub async fn apply_batch_pick(request: Request, ids: Vec<String>) -> Result<usize, String> {
-    run_blocking(move || run_batch_pick(&request, &ids)).await
+pub async fn apply_batch_pick(request: Request, ids: Vec<String>) -> Result<usize, BatchError> {
+    run_blocking(move || Ok(run_batch_pick(&request, &ids))).await?
 }

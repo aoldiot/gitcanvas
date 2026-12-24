@@ -1,7 +1,7 @@
+import { Modal, OperationError } from "./Actions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -130,10 +130,12 @@ export function ConflictMerge({
   request,
   close,
   done,
+  refresh,
 }: {
   request: ConflictRequest;
   close: () => void;
   done: (message: string) => void;
+  refresh: () => Promise<void>;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState<ConflictFile[]>([]);
@@ -149,6 +151,9 @@ export function ConflictMerge({
   const [error, setError] = useState("");
   const conflictRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [jumpIdx, setJumpIdx] = useState(0);
+  const [discard, setDiscard] = useState(false);
+  const [review, setReview] = useState(false);
+  const [attempt, retry] = useState(0);
 
   useEffect(() => {
     const el = modal.current!;
@@ -172,7 +177,7 @@ export function ConflictMerge({
       live = false;
       el.close();
     };
-  }, []);
+  }, [attempt]);
 
   const editingFile = editingIdx !== null ? files[editingIdx] : null;
   const draftSegments = useMemo(
@@ -190,6 +195,18 @@ export function ConflictMerge({
   }
   const resolvedCount = files.filter(f => !remaining(f)).length;
   const allResolved = files.length > 0 && resolvedCount === files.length;
+
+  const current = files[selectedIdx];
+  const position = Math.max(0, Math.min(jumpIdx, draftConflicts - 1));
+  function leave() {
+    if (busy) return;
+    const dirty = editingFile
+      ? draft !== results[editingFile.path]
+      : sides.size > 0 || files.some(f => results[f.path] !== f.merged);
+    if (dirty) setDiscard(true);
+    else if (editingFile) setEditingIdx(null);
+    else close();
+  }
 
   function openMergeEditor(idx: number) {
     const f = files[idx];
@@ -220,7 +237,7 @@ export function ConflictMerge({
 
   function jumpToConflict(delta: number) {
     if (draftConflicts === 0) return;
-    const next = (jumpIdx + delta + draftConflicts) % draftConflicts;
+    const next = (position + delta + draftConflicts) % draftConflicts;
     setJumpIdx(next);
     conflictRefs.current[next]?.scrollIntoView({
       behavior: "smooth",
@@ -229,7 +246,7 @@ export function ConflictMerge({
   }
 
   async function commitResolved() {
-    if (busy || !allResolved) return;
+    if (busy || !review || !allResolved) return;
     setBusy(true);
     setError("");
     try {
@@ -244,7 +261,9 @@ export function ConflictMerge({
       close();
       done(`冲突已解决并提交到 ${request.target} · 未推送`);
     } catch (e) {
+      setReview(false);
       setError(String(e));
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -270,9 +289,8 @@ export function ConflictMerge({
       className={editingFile ? "conflictDialog editorStage" : "conflictDialog listStage"}
       onCancel={(e) => {
         e.preventDefault();
-        if (busy) return;
-        if (editingFile) setEditingIdx(null);
-        else close();
+        e.stopPropagation();
+        leave();
       }}
     >
       {!editingFile ? (
@@ -282,7 +300,7 @@ export function ConflictMerge({
             <h3>
               冲突
               <i />
-              <button disabled={busy} title="关闭" onClick={close}>
+              <button disabled={busy} title="关闭" onClick={leave}>
                 <X />
               </button>
             </h3>
@@ -294,9 +312,13 @@ export function ConflictMerge({
           </div>
 
           {error && (
-            <p className="conflictError" role="alert">
-              <AlertTriangle size={14} /> {error}
-            </p>
+            <OperationError detail={error}
+              message={files.length ? "提交未完成，已保留处理结果。请检查仓库状态后再复核。" : "无法读取冲突文件。"}
+              retry={files.length ? undefined : () => {
+                setLoading(true);
+                setError("");
+                retry(n => n + 1);
+              }} />
           )}
 
           {loading ? (
@@ -460,13 +482,13 @@ export function ConflictMerge({
               已解决 {resolvedCount} / {files.length} 个文件（双击文件进入三栏合并）
             </span>
             <i />
-            <button disabled={busy} onClick={close}>
+            <button disabled={busy} onClick={leave}>
               关闭
             </button>
             <button
               className="primary"
               disabled={busy || loading || !allResolved}
-              onClick={commitResolved}
+              onClick={() => setReview(true)}
             >
               {busy ? (
                 <>
@@ -476,7 +498,7 @@ export function ConflictMerge({
               ) : (
                 <>
                   <GitMerge size={14} />
-                  应用并提交
+                  复核处理结果
                 </>
               )}
             </button>
@@ -491,21 +513,21 @@ export function ConflictMerge({
               <i />
               <button
                 title="返回冲突列表"
-                onClick={() => setEditingIdx(null)}
+                onClick={leave}
               >
                 <X />
               </button>
             </h3>
             <div className="ideaEditorToolbar">
               <button
-                disabled={draftConflicts === 0}
+                disabled={rawEdit || draftConflicts === 0}
                 title="上一处冲突"
                 onClick={() => jumpToConflict(-1)}
               >
                 <ArrowUp size={14} />
               </button>
               <button
-                disabled={draftConflicts === 0}
+                disabled={rawEdit || draftConflicts === 0}
                 title="下一处冲突"
                 onClick={() => jumpToConflict(1)}
               >
@@ -544,7 +566,7 @@ export function ConflictMerge({
               <span className="conflictCountLabel">
                 {draftConflicts === 0
                   ? "所有冲突已处理"
-                  : `${draftConflicts} 个冲突`}
+                  : `第 ${position + 1} 处 · 剩余 ${draftConflicts} 处`}
               </span>
             </div>
           </div>
@@ -586,7 +608,7 @@ export function ConflictMerge({
                       ref={(el) => {
                         conflictRefs.current[cIdx] = el;
                       }}
-                      className="ideaRowConflict"
+                      className={position === cIdx ? "ideaRowConflict currentConflict" : "ideaRowConflict"}
                     >
                       <div className="ideaSideBox ours">
                         <pre>{seg.ours || "(空)"}</pre>
@@ -683,12 +705,47 @@ export function ConflictMerge({
               接受右侧
             </button>
             <i />
-            <button onClick={() => setEditingIdx(null)}>取消</button>
+            <button onClick={leave}>取消</button>
             <button className="primary" onClick={applyEditorAndBack}>
               应用
             </button>
           </div>
         </>
+      )}
+      {discard && (
+        <Modal title="放弃未提交的修改？" busy={false} close={() => setDiscard(false)}>
+          <p>{editingFile ? "返回列表会丢失当前文件本次编辑的内容。" : "关闭后会丢失所有冲突处理结果。"}</p>
+          <div className="mergeActions">
+            <button onClick={() => setDiscard(false)}>继续编辑</button>
+            <button className="danger" onClick={() => {
+              setDiscard(false);
+              if (editingFile) setEditingIdx(null);
+              else close();
+            }}>放弃修改</button>
+          </div>
+        </Modal>
+      )}
+      {review && current && (
+        <Modal title="复核冲突处理结果" busy={busy} close={() => setReview(false)}>
+          <p>{request.source} → {request.target} · 共 {files.length} 个冲突文件。确认后将提交到 {request.target}，不会推送。</p>
+          <select aria-label="复核文件" className="reviewFile" value={selectedIdx}
+            onChange={e => setSelectedIdx(Number(e.target.value))}>
+            {files.map((file, i) => (
+              <option key={file.path} value={i}>{file.path}{file.choose_side
+                ? sides.get(file.path) === "ours" ? " · 左侧 " + file.ours_status : " · 右侧 " + file.theirs_status
+                : ""}</option>
+            ))}
+          </select>
+          {current.choose_side
+            ? <p>{sides.get(current.path) === "ours" ? "左侧 · " + current.ours_status : "右侧 · " + current.theirs_status}</p>
+            : <pre key={current.path} className="resolvedPreview">{results[current.path] || "（空文件）"}</pre>}
+          <div className="mergeActions">
+            <button disabled={busy} onClick={() => setReview(false)}>返回修改</button>
+            <button className="primary" disabled={busy} onClick={commitResolved}>
+              {busy ? "正在提交…" : "确认应用并提交"}
+            </button>
+          </div>
+        </Modal>
       )}
     </dialog>
   );

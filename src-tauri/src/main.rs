@@ -23,11 +23,20 @@ pub(crate) fn git_output_with_timeout(
     args: &[&str],
     timeout: Duration,
 ) -> Result<Output, String> {
+    git_with_input(path, args, timeout, Stdio::null())
+}
+
+fn git_with_input(
+    path: &str,
+    args: &[&str],
+    timeout: Duration,
+    input: Stdio,
+) -> Result<Output, String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(path)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -137,13 +146,80 @@ async fn history(path: String, oid: String) -> Result<String, String> {
     })
     .await
 }
+// Stream diffs directly between Git processes. Never buffer repository patches in the UI.
+pub(crate) fn patch_map(
+    path: &str,
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let mut map = std::collections::HashMap::new();
+    if ids
+        .iter()
+        .any(|id| !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err("无效的提交 ID".into());
+    }
+    for chunk in ids.chunks(120) {
+        let mut log = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args([
+                "log",
+                "--no-walk",
+                "--no-merges",
+                "--root",
+                "--no-show-signature",
+                "-p",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--full-index",
+                "--format=commit %H",
+            ])
+            .args(chunk)
+            .arg("--")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let pipe = log.stdout.take().ok_or("无法读取差异")?;
+        let result = git_with_input(path, &["patch-id", "--verbatim"], GIT_TIMEOUT, pipe.into());
+        if !matches!(&result, Ok(out) if out.status.success()) {
+            let _ = log.kill();
+        }
+        let status = log.wait().map_err(|e| e.to_string())?;
+        let out = result?;
+        if !status.success() || !out.status.success() {
+            return Err("无法计算补丁标识".into());
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let (patch, oid) = line.split_once(' ').ok_or("补丁标识格式异常")?;
+            if chunk.iter().any(|id| id == oid) {
+                map.insert(oid.to_owned(), patch.to_owned());
+            }
+        }
+    }
+    Ok(map)
+}
+
+#[tauri::command]
+async fn patch_ids(
+    path: String,
+    ids: Vec<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    run_blocking(move || patch_map(&path, &ids)).await
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             branches,
             history,
-            branches::compare_branches,
+            patch_ids,
+            branches::compare_tips,
             branches::branch_diff,
             merge::preview_merge,
             merge::apply_merge,

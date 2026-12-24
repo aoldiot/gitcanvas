@@ -54,12 +54,24 @@ pub(crate) fn diff_file(
     let p = root.trim_end_matches(['\r', '\n']);
     if untracked && !staged {
         let full = Path::new(p).join(file);
-        let bytes = fs::read(&full).map_err(|e| format!("无法读取文件：{e}"))?;
+        use std::io::Read;
+        let mut bytes = Vec::with_capacity(65537);
+        fs::File::open(&full)
+            .and_then(|f| f.take(65537).read_to_end(&mut bytes))
+            .map_err(|e| format!("无法读取文件：{e}"))?;
         if bytes.iter().take(8000).any(|&b| b == 0) {
             return Ok("(二进制文件，无法预览文本差异)".into());
         }
         let max_len = bytes.len().min(65536);
-        let text = String::from_utf8_lossy(&bytes[..max_len]);
+        let mut slice = &bytes[..max_len];
+        if bytes.len() > max_len {
+            if let Err(e) = std::str::from_utf8(slice) {
+                if e.error_len().is_none() {
+                    slice = &slice[..e.valid_up_to()];
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(slice);
         let mut out = format!("--- /dev/null\n+++ b/{file}\n");
         for line in text.lines() {
             out.push('+');

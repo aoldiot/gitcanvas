@@ -15,13 +15,6 @@ pub enum BranchOp {
 }
 
 #[derive(Serialize, Debug, PartialEq)]
-pub struct BranchStatus {
-    pub name: String,
-    pub ahead: usize,
-    pub behind: usize,
-}
-
-#[derive(Serialize, Debug, PartialEq)]
 pub struct BranchDiff {
     pub base: String,
     pub target: String,
@@ -63,23 +56,13 @@ fn ahead_behind(p: &str, base_ref: &str, target_ref: &str) -> Result<(usize, usi
     Ok((ahead, behind))
 }
 
-pub(crate) fn compare_all(p: &str, base: &str) -> Result<Vec<BranchStatus>, String> {
-    let base_ref = check_branch_ref(p, base)?;
-    let list = git(
-        p,
-        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"],
-    )?;
-    let mut results = Vec::new();
-    for name in list.lines().filter(|l| !l.is_empty()) {
-        let target_ref = format!("refs/heads/{name}");
-        let (ahead, behind) = ahead_behind(p, &base_ref, &target_ref)?;
-        results.push(BranchStatus {
-            name: name.to_owned(),
-            ahead,
-            behind,
-        });
+pub(crate) fn compare_ids(p: &str, base: &str, target: &str) -> Result<(usize, usize), String> {
+    for oid in [base, target] {
+        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("提交 ID 无效".into());
+        }
     }
-    Ok(results)
+    ahead_behind(p, base, target)
 }
 
 pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff, String> {
@@ -134,8 +117,12 @@ pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff,
 }
 
 #[tauri::command]
-pub async fn compare_branches(path: String, base: String) -> Result<Vec<BranchStatus>, String> {
-    run_blocking(move || compare_all(&path, &base)).await
+pub async fn compare_tips(
+    path: String,
+    base: String,
+    target: String,
+) -> Result<(usize, usize), String> {
+    run_blocking(move || compare_ids(&path, &base, &target)).await
 }
 
 #[tauri::command]

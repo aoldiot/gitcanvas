@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layout } from "../src/tree.ts";
@@ -71,13 +71,19 @@ try {
   // Cherry-picked commits with different SHAs align on the exact same Y row
   git("switch", "-q", "main");
   commit("main-extra-1");
-  commit("shared-cherry-pick");
+  writeFileSync(join(cwd, "picked.txt"), "actual change");
+  git("add", "picked.txt");
+  git("commit", "-qm", "shared-cherry-pick");
+  const original = git("rev-parse", "HEAD");
   commit("main-extra-2");
   git("switch", "-q", "uat");
-  commit("shared-cherry-pick");
+  git("cherry-pick", original);
   const mainCp = log("main");
   const uatCp = log("uat");
-  const cpTree = layout([0, 1], [mainCp, uatCp], { baseIndex: 0 });
+  const patches = Object.fromEntries(execFileSync("git", ["patch-id", "--verbatim"], {
+    cwd, encoding: "utf8", input: git("log", "--no-walk", "-p", "--format=commit %H", original, "uat") + "\n",
+  }).trim().split("\n").map(line => line.split(" ").reverse()));
+  const cpTree = layout([0, 1], [mainCp, uatCp], { baseIndex: 0, patches });
   const mShared = mainCp.find((c) => c.title === "shared-cherry-pick");
   const uShared = uatCp.find((c) => c.title === "shared-cherry-pick");
   assert.notEqual(mShared.oid, uShared.oid);
@@ -98,6 +104,7 @@ try {
   const cmpTree = layout([0, 1], [fakeA, fakeB], {
     baseIndex: 0,
     alignMode: "compare",
+    patches: {a_cp4:"middle", b4:"middle", a1:"top", b1:"top", a2:"base", b2:"base"},
   });
   const na4 = cmpTree.nodes.get("0:a_cp4");
   const nb4 = cmpTree.nodes.get("1:b4");
@@ -106,7 +113,7 @@ try {
   assert.equal(na4.y, nb4.y);
   assert.ok(na1.y < na4.y && na4.y < na2.y);
 
-  // Short-title (1-char) cherry-pick commits with same author+time also align!
+  // Short-title (1-char) cherry-pick commits align only with matching patches.
   const shortA = [
     { oid: "s_a2", title: "2", author: "u", time: 200, parents: "s_a1" },
     { oid: "s_a1", title: "1", author: "u", time: 100, parents: "" },
@@ -115,12 +122,32 @@ try {
     { oid: "s_b1", title: "1", author: "u", time: 100, parents: "" },
   ];
   const shortTree = layout([0, 1], [shortA, shortB], {
+    patches: {s_a1:"p1", s_b1:"p1"},
     baseIndex: 0,
     alignMode: "compare",
   });
   assert.equal(shortTree.nodes.get("0:s_a1").y, shortTree.nodes.get("1:s_b1").y);
   assert.ok(shortTree.alignedOids.has("s_a1"));
   assert.ok(shortTree.alignedOids.has("s_b1"));
+  for (const title of ["修", "同名提交"]) {
+    const older = { ...shortA[1], title };
+    const newer = { ...older, oid: "newer", parents: older.oid };
+    const unrelated = { ...older, oid: "other" };
+    for (const alignMode of ["compare", "topo"]) {
+      const history = [[newer, older], [unrelated]];
+      for (const patches of [{}, {newer:"a", s_a1:"b", other:"c"}, {newer:"x", s_a1:"x", other:"x"}]) {
+        const t = layout([0,1], history, {alignMode, baseIndex:0, patches});
+        assert.equal(t.nodes.size, 3);
+        assert.equal(t.alignedOids.size, 0);
+        if (alignMode === "topo") {
+          assert.ok(t.nodes.get("newer").y < t.nodes.get(older.oid).y);
+        }
+      }
+      const shared = layout([0,1], [[newer,older],[older]], {alignMode, baseIndex:0});
+      assert.equal(shared.nodes.size, alignMode === "compare" ? 3 : 2);
+      if (alignMode === "topo") assert.ok(shared.nodes.get("newer").y < shared.nodes.get(older.oid).y);
+    }
+  }
   console.log("Git merge, shared history, cherry-pick & compare alignment OK");
 } finally {
   rmSync(cwd, { recursive: true });

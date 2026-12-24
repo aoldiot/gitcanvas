@@ -1,3 +1,4 @@
+import { each, repositoryReads } from "./repository";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -41,10 +42,12 @@ import {
   ChangeDialog,
   Projects,
   type Change,
+  OperationError,
   type Edit,
 } from "./Actions";
 import {
   PushDialog,
+  type PushTarget,
   RemoteDialog,
   type RemoteBranch,
   type RemoteInfo,
@@ -79,8 +82,14 @@ function restoreBase(repo: string, rows: Branch[]) {
   if (saved && rows.some((r) => r.name === saved)) return saved;
   return defaultBase(rows);
 }
-type PushTarget = {endpoint:string; remote:string; branch:string; destination:string; head:string; track:boolean};
+const reads = repositoryReads(
+  async (path, oid) => (await invoke<string>("history", { path, oid })).trimEnd().split("\n").map(parse),
+  (path, base, target) => invoke<[number, number]>("compare_tips", { path, base, target }),
+);
+
 function App() {
+  const remoteBusy = useRef(false);
+  const [remoteError, setRemoteError] = useState<{op: "pull" | "push" | "fetch"; detail: string}>();
   const [pushChoices, setPushChoices] = useState<PushTarget[]>([]);
   const generation = useRef(0);
   const workRequest = useRef(0);
@@ -99,7 +108,7 @@ function App() {
       branch: RemoteBranch;
       op: "checkout" | "delete";
     } | null>(null),
-    [pushOpen, setPushOpen] = useState(false),
+    [pushPreview, setPushPreview] = useState<PushTarget>(),
     [conflictReq, setConflictReq] = useState<ConflictRequest | null>(null),
     [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [pair, merging] = useState<Pair | null>(null);
@@ -117,6 +126,9 @@ function App() {
     [focus, locate] = useState(0);
   const [base, setBase] = useState("");
   const [compare, setCompare] = useState<Record<string, BranchStatus>>({});
+  const [compareError, setCompareError] = useState("");
+  const [diffError, setDiffError] = useState("");
+  const [outsideLog, setOutsideLog] = useState<Commit>();
   const [diff, setDiff] = useState<BranchDiff | null>(null);
   const [remoteInfo, setRemoteInfo] = useState<RemoteInfo | null>(null);
   const [undoInfo, setUndoInfo] = useState<{
@@ -129,11 +141,31 @@ function App() {
     redo_count: number;
   } | null>(null);
   const [workSnap, setWorkSnap] = useState<WorkSnapshot>();
+  const [workError, setWorkError] = useState("");
   const [rightTab, setRightTab] = useState<"compare" | "commit">("compare");
   const [left, L] = useState(true),
-    [right, R] = useState(true),
+    [right, R] = useState(() => {
+      const saved = localStorage.getItem("rightPanel");
+      return saved === null ? window.innerWidth > 1100 : saved === "open";
+    }),
     [mode, M] = useState<"canvas" | "history" | "work">("canvas"),
     [query, Q] = useState("");
+  function toggleRight(open: boolean) {
+    localStorage.setItem("rightPanel", open ? "open" : "closed");
+    R(open);
+  }
+  function showPanel(tab: "compare" | "commit") {
+    setRightTab(tab);
+    if (localStorage.getItem("rightPanel") !== "closed") R(true);
+  }
+  useEffect(() => {
+    const narrow = matchMedia("(max-width: 1100px)");
+    const resize = () => {
+      if (localStorage.getItem("rightPanel") === null) R(!narrow.matches);
+    };
+    narrow.addEventListener("change", resize);
+    return () => narrow.removeEventListener("change", resize);
+  }, []);
   const [order, setOrder] = useState<number[]>([]);
   useEffect(() => {
     if (base && repo) localStorage.setItem("base:" + repo, base);
@@ -150,18 +182,27 @@ function App() {
     if (recent[0] && isTauri()) void load(recent[0]);
   }, []);
   const [logs, setLogs] = useState<Record<number, Commit[]>>({});
+  const [patches, setPatches] = useState<Record<string, string>>({});
+  const [batch, setBatch] = useState<{
+    source: Branch;
+    target: Branch;
+    commits: Commit[];
+  } | null>(null);
+  const [batchError, setBatchError] = useState("");
+  const [retryBatch, setRetryBatch] = useState<typeof batch>(null);
   const log = logs[selected] ?? [];
   const [idx, I] = useState(0),
     [notice, say] = useState(""),
     [busy, B] = useState(false),
     [busyText, setBusyText] = useState("");
   const b = rows[selected],
-    c = log[idx];
+    c = outsideLog ?? log[idx];
   async function load(
     p: string,
     target?: string,
     success = false,
     message?: string,
+    refreshed?: (branches: Branch[]) => void,
   ) {
     // Ignore a late refresh callback from an operation on a previous repository.
     if (repo && p === repo && activeRepo.current !== repo) return;
@@ -199,35 +240,31 @@ function App() {
       // Pre-fetch visible branch histories in parallel before updating state
       // so the canvas updates smoothly without flickering or resetting scroll.
       const freshLogs: Record<number, Commit[]> = {};
-      await Promise.all(
-        visible.map(async (i) => {
-          const branch = result[i];
-          if (!branch) return;
-          freshLogs[i] = (
-            await invoke<string>("history", { path: p, oid: branch.oid })
-          )
-            .trimEnd()
-            .split("\n")
-            .map(parse);
-        }),
-      );
+      await each(visible, async (i) => {
+        freshLogs[i] = await reads.history(p, result[i].oid);
+      }, () => ticket === generation.current);
 
       if (ticket !== generation.current) return;
       activeRepo.current = p;
       ++workRequest.current;
       ++remoteRequest.current;
+      setPushPreview(undefined);
       setPushChoices([]);
       setRemoteInfo(null);
       setWorkSnap(undefined);
+      setWorkError("");
       setCompare({});
       setDiff(null);
       remember((old) => [p, ...old.filter((v) => v !== p)].slice(0, 12));
       path(p);
       list(result);
+      refreshed?.(result);
       setLogs(freshLogs);
+      if (!sameRepo) setPatches({});
       setBase(restoreBase(p, result));
       setOrder(visible);
       select(visible.find((i) => result[i].name === target) ?? visible[0]);
+      setOutsideLog(undefined);
       I(0);
       if (!sameRepo) {
         locate(0);
@@ -254,16 +291,15 @@ function App() {
   async function reloadWork(p = repo) {
     if (activeRepo.current !== p) return;
     const id = ++workRequest.current;
-    if (!p) {
-      setWorkSnap(undefined);
-      return;
-    }
+    setWorkError("");
+    setWorkSnap(undefined);
+    if (!p) return;
     try {
       const data = await invoke<WorkSnapshot>("work_status", { path: p });
       if (id === workRequest.current) setWorkSnap(data);
-    } catch {
+    } catch (e) {
       if (id !== workRequest.current) return;
-      setWorkSnap(undefined);
+      setWorkError(String(e) || "无法读取工作区，请重试");
     }
   }
   async function reloadRemote(p = repo) {
@@ -323,7 +359,7 @@ function App() {
         t.isContentEditable);
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
-      if (isTyping(e.target) || !repo || busy) return;
+      if (isTyping(e.target) || !repo || busy || document.querySelector("dialog[open]")) return;
       if (e.shiftKey) {
         if (undoInfo?.can_redo) {
           e.preventDefault();
@@ -339,31 +375,30 @@ function App() {
   }, [repo, busy, undoInfo, rows]);
   async function quickRemote(op: "fetch" | "pull" | "push", choice?: PushTarget) {
     if (activeRepo.current !== repo) return;
-    if (!repo || busy) {
-      if (!repo) say("示例仓库不支持远程同步，请先打开本地仓库");
+    if (!repo || busy || remoteBusy.current) {
+      if (!repo) say("请先打开本地仓库");
       return;
     }
+    remoteBusy.current = true;
     B(true);
     setBusyText(
       op === "fetch"
         ? "正在获取远程分支更新…"
         : op === "pull"
-          ? "正在拉取远程代码…"
-          : "正在推送到远程仓库…",
+          ? `正在拉取 ${remoteInfo?.upstream || "当前上游"}…`
+          : choice ? `正在推送到 ${choice.remote}/${choice.destination}…` : "正在检查推送目标…",
     );
     try {
-      let target = choice;
+      const target = choice;
       if (op === "push" && !target) {
         const options = await invoke<PushTarget[]>("push_targets", {path: repo});
         if (activeRepo.current !== repo) return;
         if (!options.length || options[0].branch !== rows.find(r=>r.head)?.name) {
           throw Error("当前分支已变化，请刷新后重试");
         }
-        if (options.length > 1 || options[0].destination !== options[0].branch || options[0].track) {
-          setPushChoices(options);
-          return;
-        }
-        target = options[0];
+        if (options.length === 1) setPushPreview(options[0]);
+        else setPushChoices(options);
+        return;
       }
       const msg = target ? await invoke<string>("push_branch", {path:repo,target}) : await invoke<string>("remote_action", {
         path: repo,
@@ -374,8 +409,11 @@ function App() {
       });
       await load(repo, rows.find((r) => r.head)?.name, false, msg);
     } catch (e) {
-      say(String(e));
+      if (activeRepo.current !== repo) return;
+      await load(repo, rows.find(r => r.head)?.name);
+      if (activeRepo.current === repo) setRemoteError({ op, detail: String(e) });
     } finally {
+      remoteBusy.current = false;
       B(false);
       setBusyText("");
     }
@@ -383,7 +421,8 @@ function App() {
   function startResize(side: "left" | "right", e: React.PointerEvent<HTMLDivElement>) {
     e.preventDefault();
     const startX = e.clientX;
-    const startW = side === "left" ? leftW : rightW;
+    const panel = side === "left" ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling;
+    const startW = panel?.getBoundingClientRect().width ?? (side === "left" ? leftW : rightW);
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
@@ -503,15 +542,15 @@ function App() {
       ],
     });
   }
+  function pickTarget(src: Branch) {
+    return rows.find(r => r.name === base && r !== src) ??
+      rows.find(r => r.head && r !== src) ?? rows.find(r => r !== src) ?? src;
+  }
   function openCommitMenu(e: React.MouseEvent, lane: number, commit: Commit) {
     e.preventDefault();
     const src = rows[lane];
     if (!src) return;
-    const target =
-      rows.find((r) => r.name === base && r !== src) ??
-      rows.find((r) => r.head && r !== src) ??
-      rows.find((r) => r !== src) ??
-      src;
+    const target = pickTarget(src);
     setCtxMenu({
       x: e.clientX,
       y: e.clientY,
@@ -524,14 +563,14 @@ function App() {
             request({ source: src, commit, target, action: "pick" }),
         },
         {
-          label: "撤销这次提交 (Revert)",
+          label: "撤销提交 (Revert)",
           icon: <Undo2 size={14} />,
           disabled: busy,
           onClick: () =>
             request({ source: src, commit, target: src, action: "revert" }),
         },
         {
-          label: "恢复分支到此版本",
+          label: "恢复整个分支到此版本",
           icon: <History size={14} />,
           disabled: busy,
           onClick: () =>
@@ -556,16 +595,33 @@ function App() {
       ],
     });
   }
-  async function runBatchPick(fromIdx: number, commits: Commit[], toIdx: number) {
-    if (!repo || busy || !commits.length) {
-      if (!repo) say("示例仓库只读，请先打开本地仓库");
-      return;
-    }
-    const source = rows[fromIdx];
-    const target = rows[toIdx];
-    if (!source || !target || source.name === target.name) return;
+  // Fetch each visible patch once per repository session, independently of history loading.
+  useEffect(() => {
+    if (!repo || order.length < 2) return;
+    const ids = [...new Set(order.flatMap(i => (logs[i] ?? []).map(c => c.oid)))]
+      .filter(id => !(id in patches));
+    if (!ids.length) return;
+    let live = true;
+    invoke<Record<string, string>>("patch_ids", {path: repo, ids})
+      .then(map => {
+        if (live) setPatches(old => ({
+          ...old,
+          ...Object.fromEntries(ids.map(id => [id, map[id] ?? ""])),
+        }));
+      })
+      .catch(() => {
+        if (live) say("无法计算补丁，暂时仅按相同提交 ID 对齐");
+      });
+    return () => { live = false; };
+  }, [repo, logs, order, patches]);
+
+  async function runBatchPick() {
+    if (!batch || busy || !repo || activeRepo.current !== repo) return;
+    const {source, target, commits} = batch;
+    setBatch(null);
+    setRetryBatch(null);
     B(true);
-    setBusyText(`正在批量合并 ${commits.length} 个提交到 ${target.name}…`);
+    setBusyText(`正在批量挑选 ${commits.length} 个提交到 ${target.name}…`);
     try {
       const count = await invoke<number>("apply_batch_pick", {
         request: {
@@ -584,7 +640,23 @@ function App() {
         `已批量挑选 ${count} 个提交到 ${target.name} · 未推送`,
       );
     } catch (e) {
-      say(String(e));
+      if (activeRepo.current !== repo) return;
+      const failure = e as { message?: string; resume?: [number, string] };
+      let refreshed = false;
+      await load(repo, target.name, false, undefined, branches => {
+        refreshed = true;
+        if (!failure?.resume) return;
+        const [done, tip] = failure.resume;
+        const next = branches.find(row => row.name === target.name);
+        if (next?.head && next.oid === tip &&
+            branches.some(row => row.name === source.name && row.oid === source.oid)) {
+          setRetryBatch({source, target: next, commits: commits.slice(done)});
+        }
+      });
+      if (activeRepo.current === repo) {
+        const warning = refreshed ? "" : "\n画布刷新失败，请先手动刷新并核对目标分支。";
+        setBatchError((failure?.message || String(e)) + warning);
+      }
     } finally {
       B(false);
       setBusyText("");
@@ -597,22 +669,20 @@ function App() {
       setCompare({});
       return;
     }
-    invoke<BranchStatus[]>("compare_branches", { path: repo, base })
-      .then((items) => {
-        if (!live) return;
-        const map: Record<string, BranchStatus> = {};
-        for (const it of items) map[it.name] = it;
-        setCompare(map);
-      })
+    setCompareError("");
+    setCompare({});
+    const tip = rows.find(r => r.name === base)!.oid;
+    reads.statuses(repo, tip, rows, order, setCompare, () => live)
       .catch((e) => {
-        if (live) say(String(e));
+        if (live) setCompareError(String(e));
       });
     return () => {
       live = false;
     };
-  }, [repo, rows, base]);
+  }, [repo, rows, base, order]);
   useEffect(() => {
     let live = true;
+    setDiffError("");
     const current = rows[selected];
     if (!repo || !base || !current || !rows.some((r) => r.name === base)) {
       setDiff(null);
@@ -629,6 +699,7 @@ function App() {
       });
       return;
     }
+    setDiff(null);
     invoke<{
       base: string;
       target: string;
@@ -651,7 +722,7 @@ function App() {
         });
       })
       .catch((e) => {
-        if (live) say(String(e));
+        if (live) setDiffError(String(e));
       });
     return () => {
       live = false;
@@ -662,21 +733,14 @@ function App() {
     if (!repo) return;
     async function read() {
       const missing = order.filter((i) => !logs[i] && rows[i]);
-      for (const i of missing) {
-        if (!live) return;
-        const branch = rows[i];
+      await each(missing, async (i) => {
         try {
-          const items = (
-            await invoke<string>("history", { path: repo, oid: branch.oid })
-          )
-            .trimEnd()
-            .split("\n")
-            .map(parse);
+          const items = await reads.history(repo, rows[i].oid);
           if (live) setLogs((old) => ({ ...old, [i]: items }));
         } catch (e) {
           if (live) say(String(e));
         }
-      }
+      }, () => live);
     }
     read();
     return () => {
@@ -685,8 +749,16 @@ function App() {
   }, [repo, rows, order]);
   function pick(i: number, index = 0) {
     select(i);
+    setOutsideLog(undefined);
     I(index);
     if (!order.includes(i)) setOrder([...order, i]);
+  }
+  function showComparedCommit(branch: number, item: Commit) {
+    if (branch < 0) return;
+    const index = (logs[branch] ?? []).findIndex(c => c.oid === item.oid);
+    pick(branch, index);
+    if (index < 0) setOutsideLog(item);
+    showPanel("commit");
   }
   function toggle(i: number) {
     if (!order.includes(i)) {
@@ -726,8 +798,9 @@ function App() {
           key={item.oid}
           className={idx === i ? "current" : ""}
           onClick={() => {
+            setOutsideLog(undefined);
             I(i);
-            R(true);
+            showPanel("commit");
           }}
         >
           <GitCommitHorizontal />
@@ -749,9 +822,9 @@ function App() {
         className={isTauri() && navigator.platform.includes("Mac") ? "mac" : ""}
       >
         <div className="headerLeft" data-tauri-drag-region>
-          <button title="分支侧栏" onClick={() => L(!left)}>
+          {repo && <button title="分支侧栏" onClick={() => L(!left)}>
             <PanelLeft />
-          </button>
+          </button>}
           <Projects
             repo={repo}
             recent={recent}
@@ -761,6 +834,7 @@ function App() {
             busy={busy}
           />
         </div>
+        {repo && <>
         <nav>
           <button
             className={mode === "canvas" ? "chosen" : ""}
@@ -806,7 +880,7 @@ function App() {
           <button
             disabled={busy || !repo}
             onClick={() => quickRemote("fetch")}
-            title="获取远程分支更新 (git fetch --prune)"
+            title={`获取 ${remoteInfo?.remotes[0]?.name ?? "origin"} 更新 (git fetch --prune)`}
           >
             <Cloud size={15} />
             获取
@@ -814,7 +888,7 @@ function App() {
           <button
             disabled={busy || !repo}
             onClick={() => quickRemote("pull")}
-            title="拉取远程提交到当前分支 (git pull)"
+            title={`拉取 ${remoteInfo?.upstream || "当前上游"} 到 ${rows.find(r => r.head)?.name || "当前分支"} (git pull)`}
           >
             <ArrowDownToLine size={15} />
             拉取
@@ -824,14 +898,11 @@ function App() {
           </button>
           <button
             disabled={busy || !repo}
-            onClick={() => setPushOpen(true)}
+            onClick={() => quickRemote("push")}
             title="预览并推送当前分支到远程 (git push)"
           >
             <ArrowUpFromLine size={15} />
             推送
-            {remoteInfo && remoteInfo.ahead > 0 && (
-              <small className="badge ahead">↑{remoteInfo.ahead}</small>
-            )}
           </button>
           <em />
           <button disabled={busy} title="打开仓库" onClick={choose}>
@@ -840,13 +911,14 @@ function App() {
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
           </button>
-          <button title="提交详情" onClick={() => R(!right)}>
+          <button title={right ? "收起详情" : "展开详情"} onClick={() => toggleRight(!right)}>
             <PanelRight />
           </button>
         </div>
+        </>}
       </header>
       <section>
-        {left && (
+        {repo && left && (
           <>
             <aside className="left" style={{ width: leftW }}>
               <button
@@ -861,7 +933,11 @@ function App() {
                 <FileDiff size={16} />
                 <span>工作区</span>
                 <i />
-                {workCount > 0 ? (
+                {workError ? (
+                  <small className="badge behind" title={workError}>读取失败</small>
+                ) : !workSnap ? (
+                  <small>读取中…</small>
+                ) : workCount > 0 ? (
                   <small className="workCount">{workCount}</small>
                 ) : (
                   <small className="badge synced">干净</small>
@@ -915,8 +991,7 @@ function App() {
                           className="branch"
                           onClick={() => {
                             pick(i);
-                            setRightTab("compare");
-                            R(true);
+                            showPanel("compare");
                             M("canvas");
                             locate((f) => f + 1);
                           }}
@@ -1031,6 +1106,7 @@ function App() {
           {repo && rows.length > 0 ? (
             <Board
               key={repo}
+              visible={mode === "canvas"}
               transfer={(i, c, j, action) => {
                 if (!busy)
                   request({
@@ -1044,17 +1120,19 @@ function App() {
                 if (!busy) merging({ source: rows[i], target: rows[j] });
               }}
               batchPick={(from, commits, to) => {
-                if (!busy) void runBatchPick(from, commits, to);
+                if (!busy && rows[from] && rows[to] && from !== to && commits.length) {
+                  setBatch({source: rows[from], target: rows[to], commits});
+                }
               }}
               rows={rows}
               selected={selected}
               select={(i, index, showDiff) => {
                 pick(i, index);
-                setRightTab(showDiff ? "compare" : "commit");
-                R(true);
+                showPanel(showDiff ? "compare" : "commit");
               }}
               order={order}
               reorder={setOrder}
+              patches={patches}
               logs={logs}
               active={c?.oid}
               focus={focus}
@@ -1073,7 +1151,7 @@ function App() {
             <div className="emptyRepo">
               <Box size={36} />
               <h2>打开本地 Git 仓库</h2>
-              <p>选择任意本地仓库文件夹，在画布中直观对比分支、拖拽对齐合并与解决冲突。</p>
+              <p>选择已有提交的本地仓库，在画布上对比分支、挑选提交或合并改动。</p>
               <button className="primary" onClick={choose}>
                 <FolderOpen size={15} />
                 打开本地仓库
@@ -1084,7 +1162,7 @@ function App() {
                   {recent.slice(0, 5).map((p) => (
                     <button key={p} onClick={() => load(p)}>
                       <Box size={14} />
-                      <span>{p.split(/[\\/]/).pop()}</span>
+                      <span title={p}>{p.split(/[\\/]/).pop()}</span>
                       <small>{p}</small>
                     </button>
                   ))}
@@ -1103,12 +1181,13 @@ function App() {
           <WorkView
             repo={repo}
             snapshot={workSnap}
+            readError={workError}
             reloadStatus={() => reloadWork()}
             refreshRepo={(target, message) => load(repo, target, false, message)}
-            pushAfterCommit={async () => setPushOpen(true)}
+            pushAfterCommit={async () => quickRemote("push")}
           />
         )}
-        {right && mode !== "work" && (
+        {repo && right && mode !== "work" && (
           <>
             <div
               className="resizer"
@@ -1134,7 +1213,7 @@ function App() {
                 </button>
               </div>
               <i />
-              <button title="关闭" onClick={() => R(false)}>
+              <button title="关闭" onClick={() => toggleRight(false)}>
                 <X />
               </button>
             </h3>
@@ -1167,7 +1246,7 @@ function App() {
                           </>
                         )
                       ) : (
-                        "计算中…"
+                        diffError ? "比较未完成" : "计算中…"
                       )}
                     </p>
                   ) : (
@@ -1218,23 +1297,23 @@ function App() {
                     </div>
                   )}
                 </div>
+                {(b.name === base ? compareError : diffError) && (
+                  <OperationError message="分支比较未完成" detail={b.name === base ? compareError : diffError}
+                    retry={() => void load(repo, b.name)} />
+                )}
                 {b.name === base ? (
                   <div className="overviewList">
                     {rows
                       .map((r, i) => ({
                         row: r,
                         index: i,
-                        st: compare[r.name] ?? {
-                          name: r.name,
-                          ahead: 0,
-                          behind: 0,
-                        },
+                        st: compare[r.name],
                       }))
                       .filter((x) => x.row.name !== base)
                       .sort(
                         (a, b2) =>
-                          b2.st.ahead - a.st.ahead ||
-                          b2.st.behind - a.st.behind,
+                          (b2.st?.ahead ?? -1) - (a.st?.ahead ?? -1) ||
+                          (b2.st?.behind ?? -1) - (a.st?.behind ?? -1),
                       )
                       .map(({ row, index, st }) => (
                         <button
@@ -1251,7 +1330,7 @@ function App() {
                             style={{ color: colors[index % 5] }}
                           />
                           <span>{row.name}</span>
-                          {st.ahead === 0 && st.behind === 0 ? (
+                          {!st ? <small>待比较</small> : st.ahead === 0 && st.behind === 0 ? (
                             <small className="badge synced">同步</small>
                           ) : (
                             <span className="rowBadges">
@@ -1270,7 +1349,7 @@ function App() {
                         </button>
                       ))}
                   </div>
-                ) : (
+                ) : diff && (
                   <div className="diffLists">
                     <div className="diffGroup">
                       <h4>
@@ -1285,13 +1364,7 @@ function App() {
                             <div className="diffItem" key={item.oid}>
                               <button
                                 className="diffCommit"
-                                onClick={() => {
-                                  const pos = log.findIndex(
-                                    (x) => x.oid === item.oid,
-                                  );
-                                  if (pos >= 0) I(pos);
-                                  setRightTab("commit");
-                                }}
+                                onClick={() => showComparedCommit(selected, item)}
                               >
                                 <span>{item.title}</span>
                                 <footer>
@@ -1336,18 +1409,7 @@ function App() {
                             <div className="diffItem" key={item.oid}>
                               <button
                                 className="diffCommit"
-                                onClick={() => {
-                                  const bi = rows.findIndex(
-                                    (r) => r.name === base,
-                                  );
-                                  if (bi >= 0) {
-                                    const pos = (logs[bi] ?? []).findIndex(
-                                      (x) => x.oid === item.oid,
-                                    );
-                                    if (pos >= 0) pick(bi, pos);
-                                  }
-                                  setRightTab("commit");
-                                }}
+                                onClick={() => showComparedCommit(rows.findIndex(r => r.name === base), item)}
                               >
                                 <span>{item.title}</span>
                                 <footer>
@@ -1428,10 +1490,7 @@ function App() {
                       request({
                         source: b,
                         commit: c,
-                        target:
-                          rows.find((x) => x.head && x !== b) ??
-                          rows.find((x) => x !== b) ??
-                          b,
+                        target: pickTarget(b),
                         action: "pick",
                       })
                     }
@@ -1451,7 +1510,7 @@ function App() {
                     }
                   >
                     <Undo2 size={14} />
-                    回滚
+                    撤销提交
                   </button>
                   <button
                     disabled={busy}
@@ -1474,6 +1533,7 @@ function App() {
         )}
       </section>
       <div className="status">
+        {repo && <>
         <GitBranch />
         {rows.find((r) => r.head)?.name || "HEAD 分离"}
         {remoteInfo?.upstream && (
@@ -1491,27 +1551,75 @@ function App() {
         )}
         <em />
         画布 {order.length} / {rows.length} 个分支
-        {workCount > 0 && (
-          <>
-            <em />
-            未提交更改 {workCount}
-          </>
-        )}
+        <em />
+        {workError ? (
+          <button className="retryStatus" title={workError} onClick={() => void reloadWork()}>
+            工作区读取失败 · 重试
+          </button>
+        ) : !workSnap ? "正在读取工作区…" : workCount ? `未提交更改 ${workCount}` : "工作区干净"}
+        </>}
         <i />
-        <u />
+        {repo && workSnap && <u />}
         {repo ? "本地仓库" : "未打开仓库"}
         <em />
         GitCanvas
       </div>
+      {batch && (
+        <Modal title="确认批量挑选" busy={busy} close={() => setBatch(null)}>
+          <p>{batch.source.name} → {batch.target.name} · {batch.commits.length} 个提交</p>
+          <pre>{batch.commits.map((c, i) =>
+            (i + 1) + ". " + c.oid.slice(0, 10) + "  " + c.title +
+            (c.parents.includes(" ") ? "（按第一父提交）" : "")
+          ).join("\n")}</pre>
+          <p>按以上顺序切换到目标分支并逐条挑选。遇到冲突会停止，已成功的提交保留。不会推送远程。</p>
+          <div className="mergeActions">
+            <button onClick={() => setBatch(null)}>取消</button>
+            <button className="primary" disabled={busy} onClick={runBatchPick}>确认挑选</button>
+          </div>
+        </Modal>
+      )}
+      {batchError && (
+        <Modal title="批量挑选中断" busy={false} close={() => setBatchError("")}>
+          <pre role="alert">{batchError}</pre>
+          <div className="mergeActions">
+            <button onClick={() => setBatchError("")}>关闭</button>
+            {retryBatch && (
+              <button className="primary" onClick={() => {
+                setBatchError("");
+                setBatch(retryBatch);
+              }}>
+                查看未完成的 {retryBatch.commits.length} 条
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+      {remoteError && (
+        <Modal title={{push: "推送未完成", pull: "拉取未完成", fetch: "获取未完成"}[remoteError.op]}
+          busy={busy} close={() => setRemoteError(undefined)}>
+          <p role="alert">{remoteError.op === "pull"
+            ? "请检查工作区是否存在冲突，确认上游和当前分支后再拉取。"
+            : "请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。"} </p>
+          <details><summary>Git 详情</summary><pre>{remoteError.detail}</pre></details>
+          <div className="mergeActions">
+            <button onClick={() => setRemoteError(undefined)}>关闭</button>
+            <button disabled={busy} onClick={() => {
+              setRemoteError(undefined);
+              void quickRemote(remoteError.op);
+            }}>{remoteError.op === "push" ? "重新预览" : "重试"}</button>
+          </div>
+        </Modal>
+      )}
       {pushChoices.length > 0 && (
         <Modal title="确认推送目标" busy={busy} close={() => setPushChoices([])}>
           <p>本地分支 {pushChoices[0].branch} · {pushChoices[0].head.slice(0,8)}</p>
+          <p>提交数按本地远程跟踪记录估算。请先获取对应远程的更新。</p>
           {pushChoices.map(target => (
             <button key={target.remote} disabled={busy} onClick={() => {
               setPushChoices([]);
-              void quickRemote("push", target);
+              setPushPreview(target);
             }}>
-              推送到 {target.remote}/{target.destination}{target.track ? " 并设置上游" : ""}
+              预览 {target.remote}/{target.destination} · {target.ahead == null ? "提交数未知" : target.ahead + " 个提交"}{target.track ? " 并设置上游" : ""}
             </button>
           ))}
         </Modal>
@@ -1553,17 +1661,21 @@ function App() {
           resolveConflict={(req) => setConflictReq(req)}
         />
       )}
-      {pushOpen && repo && (
+      {pushPreview && repo && (
         <PushDialog
           repo={repo}
-          remote={remoteInfo?.remotes[0]?.name ?? "origin"}
-          close={() => setPushOpen(false)}
-          refresh={(target, message) => load(repo, target, false, message)}
+          target={pushPreview}
+          close={() => setPushPreview(undefined)}
+          confirm={() => {
+            setPushPreview(undefined);
+            void quickRemote("push", pushPreview);
+          }}
         />
       )}
       {conflictReq && (
         <ConflictMerge
           request={conflictReq}
+          refresh={() => load(repo, conflictReq.target)}
           close={() => setConflictReq(null)}
           done={(msg) => void load(repo, conflictReq.target, false, msg)}
         />

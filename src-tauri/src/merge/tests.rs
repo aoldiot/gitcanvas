@@ -222,16 +222,16 @@ fn stage_exact_files_and_commit() {
 }
 #[test]
 fn branch_compare_and_diff() {
-    use crate::branches::{compare_all, diff_pair};
+    use crate::branches::{compare_ids, diff_pair};
     let r = Repo::new();
     r.commit("extra.txt", "feat-2");
     r.run(&["checkout", "-q", "main"]);
     r.commit("main.txt", "main-only");
-    let statuses = compare_all(&r.0, "main").unwrap();
-    let main = statuses.iter().find(|s| s.name == "main").unwrap();
-    let feat = statuses.iter().find(|s| s.name == "feat/test").unwrap();
-    assert_eq!((main.ahead, main.behind), (0, 0));
-    assert_eq!((feat.ahead, feat.behind), (2, 1));
+    let main = r.run(&["rev-parse", "main"]);
+    let feat = r.run(&["rev-parse", "feat/test"]);
+    assert_eq!(compare_ids(&r.0, &main, &main).unwrap(), (0, 0));
+    assert_eq!(compare_ids(&r.0, &main, &feat).unwrap(), (2, 1));
+    assert!(compare_ids(&r.0, &main, "--all").is_err());
     let diff = diff_pair(&r.0, "main", "feat/test").unwrap();
     assert_eq!((diff.ahead, diff.behind), (2, 1));
     assert!(diff.extra.contains("feat-2"));
@@ -429,7 +429,7 @@ fn discard_requires_the_previewed_bytes() {
 
 #[test]
 fn push_respects_configuration_and_preserves_upstream() {
-    use crate::remote::{push, targets};
+    use crate::remote::{preview_push, push, targets};
     let r = Repo::new();
     for name in ["backup", "origin"] {
         let dir = Path::new(&r.0).join(".git").join(name);
@@ -438,6 +438,7 @@ fn push_respects_configuration_and_preserves_upstream() {
     }
     let options = targets(&r.0).unwrap();
     assert_eq!(options.len(), 2);
+    assert!(options.iter().all(|target| target.ahead.is_none()));
     push(&r.0, &options[1]).unwrap();
     assert_eq!(
         r.run(&["rev-parse", "--abbrev-ref", "@{u}"]),
@@ -445,12 +446,17 @@ fn push_respects_configuration_and_preserves_upstream() {
     );
     let old = targets(&r.0).unwrap();
     assert_eq!(old.len(), 1);
+    assert_eq!(old[0].ahead, Some(0));
     let backup = r.run(&["remote", "get-url", "backup"]);
     r.run(&["remote", "set-url", "--push", "origin", &backup]);
     assert!(push(&r.0, &old[0]).is_err());
     r.run(&["config", "--unset", "remote.origin.pushurl"]);
     r.run(&["config", "remote.pushDefault", "backup"]);
     assert!(push(&r.0, &old[0]).is_err());
+    assert!(preview_push(&r.0, &old[0]).is_err());
+    let preview = preview_push(&r.0, &targets(&r.0).unwrap()[0]).unwrap();
+    assert!(preview.base_oid.is_empty());
+    assert!(!preview.commits.is_empty());
     push(&r.0, &targets(&r.0).unwrap()[0]).unwrap();
     assert_eq!(
         r.run(&["rev-parse", "backup/feat/test"]),
@@ -462,6 +468,10 @@ fn push_respects_configuration_and_preserves_upstream() {
     );
     r.run(&["config", "branch.feat/test.pushRemote", "origin"]);
     r.commit("other", "next");
+    assert_eq!(targets(&r.0).unwrap()[0].ahead, Some(1));
+    let preview = preview_push(&r.0, &targets(&r.0).unwrap()[0]).unwrap();
+    assert_eq!(preview.base_oid, r.run(&["rev-parse", "origin/feat/test"]));
+    assert_eq!(preview.commits.lines().count(), 1);
     push(&r.0, &targets(&r.0).unwrap()[0]).unwrap();
     assert_ne!(
         r.run(&["rev-parse", "backup/feat/test"]),
@@ -595,4 +605,74 @@ fn conflict_rejects_invalid_commit_before_checkout() {
     assert!(apply_resolutions(&req, &[resolution("base")]).is_err());
     assert_eq!(clean(&r.0).unwrap(), (req.target, req.to));
     assert_eq!(r.run(&["worktree", "list"]).lines().count(), 1);
+}
+
+#[test]
+fn partial_batch_preserves_success_and_stops_at_conflict() {
+    use crate::merge::commit::run_batch_pick;
+    let r = Repo::new();
+    r.commit("first", "one");
+    let first = r.run(&["rev-parse", "HEAD"]);
+    r.commit("base", "theirs");
+    let failed = r.run(&["rev-parse", "HEAD"]);
+    r.commit("third", "three");
+    let last = r.run(&["rev-parse", "HEAD"]);
+    r.run(&["checkout", "-q", "main"]);
+    r.commit("base", "ours");
+    let q = r.request();
+    assert!(run_batch_pick(&q, &[first.clone(), first.clone()]).is_err());
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), q.to);
+    let ids = [first, failed.clone(), last];
+    let err = run_batch_pick(&q, &ids).unwrap_err();
+    let (offset, tip) = err.resume.unwrap();
+    assert_eq!(offset, 1);
+    assert_eq!(tip, r.run(&["rev-parse", "HEAD"]));
+    let err = err.message;
+    assert!(
+        err.contains("已成功 1 条")
+            && err.contains(&failed[..8])
+            && err.contains("后续 1 条未执行"),
+        "{err}"
+    );
+    assert_eq!(r.run(&["show", "HEAD:first"]), "one");
+    assert_eq!(r.run(&["show", "HEAD:base"]), "ours");
+    assert!(!Path::new(&r.0).join("third").exists());
+    assert_eq!(r.run(&["rev-parse", "HEAD^"]), q.to);
+    assert!(run_batch_pick(&q, &ids).is_err());
+    let mut retry = q.clone();
+    retry.to = tip.clone();
+    let again = run_batch_pick(&retry, &ids[offset..]).unwrap_err();
+    assert_eq!(again.resume, Some((0, tip.clone())));
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), tip);
+    assert_eq!(clean(&r.0).unwrap().0, "main");
+}
+
+#[test]
+fn patch_ids_use_content_not_titles() {
+    let r = Repo::new();
+    r.commit("first", "修");
+    let first = r.run(&["rev-parse", "HEAD"]);
+    r.run(&["checkout", "-q", "main"]);
+    r.commit("other", "修");
+    let other = r.run(&["rev-parse", "HEAD"]);
+    r.run(&["cherry-pick", &first]);
+    let copy = r.run(&["rev-parse", "HEAD"]);
+    let ids = [first.clone(), other.clone(), copy.clone()];
+    let map = crate::patch_map(&r.0, &ids).unwrap();
+    assert_ne!(first, copy);
+    assert_eq!(map[&first], map[&copy]);
+    assert_ne!(map[&first], map[&other]);
+}
+
+#[test]
+fn large_untracked_preview_is_bounded() {
+    let r = Repo::new();
+    let path = Path::new(&r.0).join("large");
+    let mut text = "a".repeat(65535);
+    text.push('中');
+    fs::write(&path, text).unwrap();
+    fs::OpenOptions::new().write(true).open(path).unwrap().set_len(1 << 30).unwrap();
+    let preview = crate::work::diff_file(&r.0, "large", false, true).unwrap();
+    assert!(preview.contains("已截断") && !preview.contains('�'));
+    assert!(preview.len() < 65700);
 }

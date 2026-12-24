@@ -156,6 +156,7 @@ pub(crate) struct PushTarget {
     head: String,
     track: bool,
     endpoint: String,
+    pub(crate) ahead: Option<usize>,
 }
 
 pub(crate) fn targets(p: &str) -> Result<Vec<PushTarget>, String> {
@@ -198,7 +199,12 @@ pub(crate) fn targets(p: &str) -> Result<Vec<PushTarget>, String> {
         use std::hash::{Hash, Hasher};
         let mut digest = std::collections::hash_map::DefaultHasher::new();
         git(p, &["remote", "get-url", "--push", "--all", remote])?.hash(&mut digest);
+        let range = format!("refs/remotes/{remote}/{destination}..{head}");
+        let ahead = git(p, &["rev-list", "--count", &range, "--"])
+            .ok()
+            .and_then(|count| count.trim().parse().ok());
         choices.push(PushTarget {
+            ahead,
             endpoint: format!("{:x}", digest.finish()),
             remote: remote.into(),
             branch: branch.clone(),
@@ -342,11 +348,7 @@ pub(crate) fn run_remote(
 
 #[derive(Serialize, Debug)]
 pub struct PushPreview {
-    pub branch: String,
-    pub remote: String,
-    pub upstream: String,
     pub base_oid: String,
-    pub head_oid: String,
     pub commits: String,
 }
 
@@ -357,80 +359,37 @@ fn check_rev(rev: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn preview_push(p: &str, remote: &str) -> Result<PushPreview, String> {
-    let branch = git(p, &["symbolic-ref", "--short", "HEAD"])
-        .map_err(|_| "当前处于 HEAD 分离状态，请先切换到本地分支")?
-        .trim()
-        .to_owned();
-    let head_oid = git(p, &["rev-parse", "HEAD"])?.trim().to_owned();
-    let target_remote = if remote.trim().is_empty() {
-        git(p, &["remote"])
-            .ok()
-            .and_then(|s| s.lines().next().map(|l| l.trim().to_owned()))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "origin".into())
+pub(crate) fn preview_push(p: &str, target: &PushTarget) -> Result<PushPreview, String> {
+    if !targets(p)?.contains(target) {
+        return Err("分支或推送配置已变化，请关闭后重新选择推送目标。".into());
+    }
+    let reference = format!("refs/remotes/{}/{}", target.remote, target.destination);
+    let base_oid = git(p, &["rev-parse", "--verify", &reference])
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_default();
+    let range = if base_oid.is_empty() {
+        target.head.clone()
     } else {
-        remote.trim().to_owned()
+        format!("{base_oid}..{}", target.head)
     };
-    let upstream = git(
+    let commits = git(
         p,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    )
-    .map(|s| s.trim().to_owned())
-    .unwrap_or_default();
-
-    let base_oid = if !upstream.is_empty() {
-        git(p, &["rev-parse", &upstream])
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_default()
-    } else {
-        let candidate = format!("refs/remotes/{target_remote}/{branch}");
-        git(p, &["rev-parse", "--verify", &candidate])
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_default()
-    };
-
-    let commits = if !base_oid.is_empty() {
-        git(
-            p,
-            &[
-                "log",
-                "--no-show-signature",
-                "--topo-order",
-                "-60",
-                "--format=%H%x00%s%x00%an%x00%at%x00%P",
-                &format!("{base_oid}..{head_oid}"),
-                "--",
-            ],
-        )?
-    } else {
-        git(
-            p,
-            &[
-                "log",
-                "--no-show-signature",
-                "--topo-order",
-                "-60",
-                "--format=%H%x00%s%x00%an%x00%at%x00%P",
-                &head_oid,
-                "--",
-            ],
-        )?
-    };
-
-    Ok(PushPreview {
-        branch,
-        remote: target_remote,
-        upstream,
-        base_oid,
-        head_oid,
-        commits,
-    })
+        &[
+            "log",
+            "--no-show-signature",
+            "--topo-order",
+            "-60",
+            "--format=%H%x00%s%x00%an%x00%at%x00%P",
+            &range,
+            "--",
+        ],
+    )?;
+    Ok(PushPreview { base_oid, commits })
 }
 
 #[tauri::command]
-pub async fn push_preview(path: String, remote: String) -> Result<PushPreview, String> {
-    run_blocking(move || preview_push(&path, &remote)).await
+pub async fn push_preview(path: String, target: PushTarget) -> Result<PushPreview, String> {
+    run_blocking(move || preview_push(&path, &target)).await
 }
 
 #[tauri::command]

@@ -26,6 +26,7 @@ type View = Pt & { z: number };
 
 import { layout, pitch, type AlignMode } from "./tree";
 export default function Board({
+  visible,
   rows,
   selected,
   select,
@@ -35,6 +36,7 @@ export default function Board({
   merge,
   transfer,
   batchPick,
+  patches,
   logs,
   active,
   base,
@@ -44,6 +46,7 @@ export default function Board({
   onBranchContext,
   onCommitContext,
 }: {
+  visible: boolean;
   rows: Branch[];
   selected: number;
   select: (i: number, index: number, showDiff?: boolean) => void;
@@ -55,6 +58,7 @@ export default function Board({
     to: number,
     action: "pick" | "revert" | "restore",
   ) => void;
+  patches: Record<string, string>;
   batchPick?: (from: number, commits: Commit[], to: number) => void;
   merge: (from: number, to: number) => void;
   reorder: (order: number[]) => void;
@@ -124,8 +128,9 @@ export default function Board({
         compare,
         names: rows.map((r) => r.name),
         alignMode,
+        patches,
       }),
-    [order, logs, baseIndex, compare, rows, alignMode],
+    [order, logs, baseIndex, compare, rows, alignMode, patches],
   );
   const baseTip = baseIndex >= 0 ? tree.tipNode.get(baseIndex) : undefined;
   const extraOids = useMemo(
@@ -174,19 +179,33 @@ export default function Board({
     y: number;
   } | null>(null);
   const anchorRef = useRef<{ oid: string; y: number } | null>(null);
-  const drag = useRef<{ i: number; origin: Pt; x: number; y: number } | null>(
+  const drag = useRef<{ i: number; origin: Pt; x: number; y: number; clearOnClick?: boolean } | null>(
     null,
   );
+  const help = useRef<HTMLDetailsElement>(null);
+  function clearSelection() {
+    setPickedIds(new Set());
+    lastPickedRef.current = null;
+  }
   useEffect(() => {
-    const isTyping = (t: EventTarget | null) =>
-      t instanceof HTMLElement &&
-      (t.tagName === "INPUT" ||
-        t.tagName === "TEXTAREA" ||
-        t.tagName === "SELECT" ||
-        t.isContentEditable);
+    if (!visible) {
+      setSpaceHeld(false);
+      if (help.current) help.current.open = false;
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPickedIds(new Set());
-      if (e.code === "Space" && !isTyping(e.target)) {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.altKey || e.ctrlKey) return;
+      const target = e.target;
+      if (!(target instanceof HTMLElement) || document.querySelector("dialog[open], .ctxMenu")) return;
+      if (e.key === "Escape" && help.current?.open) {
+        help.current.open = false;
+        return;
+      }
+      if (target !== document.body && !el.current?.contains(target)) return;
+      if (target.isContentEditable || target.closest("input, textarea, select")) return;
+      if (e.key === "Escape") clearSelection();
+      if (target.closest("summary, a, button, [role=button]")) return;
+      if (e.code === "Space") {
         e.preventDefault();
         setSpaceHeld(true);
       }
@@ -203,7 +222,10 @@ export default function Board({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [visible]);
+  useEffect(() => {
+    clearSelection();
+  }, [rows, alignMode]);
   // Keep picked commits grouped by source lane (first lane with picks), ordered oldest -> newest
   const pickedInfo = useMemo(() => {
     const nodes = [...pickedIds]
@@ -211,10 +233,10 @@ export default function Board({
       .filter((n): n is NonNullable<typeof n> => !!n);
     if (!nodes.length) return null;
     const sourceLane = nodes[0].lane;
-    const sameLane = nodes.filter((n) => n.lane === sourceLane);
+    if (nodes.some(n => n.lane !== sourceLane)) return null;
     const laneLog = logs[sourceLane] ?? [];
     // Sort oldest -> newest by index in laneLog (higher index = older)
-    const ordered = sameLane
+    const ordered = nodes
       .slice()
       .sort(
         (a, b) =>
@@ -251,6 +273,26 @@ export default function Board({
       y: Math.max(66, (e.clientHeight - 66 - tree.height * z) / 2),
     });
   }
+  // Keep the same point in view on resize without resetting manual zoom or pan.
+  useLayoutEffect(() => {
+    const board = el.current!;
+    let width = board.clientWidth;
+    let height = board.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (!board.clientWidth || !board.clientHeight) return;
+      const dx = (board.clientWidth - width) / 2;
+      const dy = (board.clientHeight - height) / 2;
+      width = board.clientWidth;
+      height = board.clientHeight;
+      if (dx || dy) view(old => ({
+        ...old,
+        x: old.x >= 18 ? Math.max(18, old.x + dx) : old.x + dx,
+        y: old.y >= 66 ? Math.max(66, old.y + dy) : old.y + dy,
+      }));
+    });
+    observer.observe(board);
+    return () => observer.disconnect();
+  }, []);
   const fitted = useRef(false);
   useLayoutEffect(() => {
     if (!fitted.current && tree.nodes.size > 0 && el.current?.clientWidth) {
@@ -433,6 +475,7 @@ export default function Board({
     <div
       className={"board " + (panMode ? "hand" : "")}
       ref={el}
+      tabIndex={-1}
       onContextMenu={(e) => e.preventDefault()}
       onScroll={(e) => {
         if (e.currentTarget.scrollTop || e.currentTarget.scrollLeft) {
@@ -475,15 +518,16 @@ export default function Board({
           const lx = e.clientX - rect.left;
           const ly = e.clientY - rect.top;
           setMarquee({ sx: lx, sy: ly, x: lx, y: ly });
-          setPickedIds(new Set());
+          clearSelection();
           e.currentTarget.setPointerCapture(e.pointerId);
           return;
         }
         // Left-click / middle-click / Space drag on blank canvas: pan canvas
         if (e.button === 0 || e.button === 1) {
-          if (pickedIds.size > 0 && e.button === 0) setPickedIds(new Set());
+          e.currentTarget.focus({ preventScroll: true });
           drag.current = {
             i: -1,
+            clearOnClick: e.button === 0 && !panMode,
             origin: v,
             x: e.clientX,
             y: e.clientY,
@@ -494,6 +538,7 @@ export default function Board({
       onPointerUp={(e) => {
         if (marquee) {
           setMarquee(null);
+          e.currentTarget.focus({ preventScroll: true });
           return;
         }
         if (linking) {
@@ -501,12 +546,13 @@ export default function Board({
           const { from, item } = linking;
           if (item) {
             if (Math.hypot(e.clientX - linking.sx, e.clientY - linking.sy) <= 5) {
+              e.currentTarget.focus({ preventScroll: true });
               const clickedNode = [...tree.nodes.values()].find(
                 (n) => n.lane === from && n.commit.oid === item.oid,
               );
               if (e.shiftKey && clickedNode) {
                 const laneList = [...tree.nodes.values()]
-                  .filter((n) => n.lane === from)
+                  .filter((n) => n.lane === from && n.x === clickedNode.x)
                   .sort((a, b) => a.y - b.y);
                 const anchor = lastPickedRef.current;
                 const startIdx =
@@ -525,15 +571,13 @@ export default function Board({
                   lastPickedRef.current = { lane: from, oid: item.oid };
                 }
               } else if ((e.metaKey || e.ctrlKey) && clickedNode) {
-                setPickedIds((old) => {
-                  const next = new Set(old);
-                  if (next.has(clickedNode.id)) next.delete(clickedNode.id);
-                  else next.add(clickedNode.id);
-                  return next;
-                });
-                lastPickedRef.current = { lane: from, oid: item.oid };
+                const next = new Set([...pickedIds].filter(id => tree.nodes.get(id)?.lane === from));
+                if (next.has(clickedNode.id)) next.delete(clickedNode.id);
+                else next.add(clickedNode.id);
+                setPickedIds(next);
+                lastPickedRef.current = next.has(clickedNode.id) ? { lane: from, oid: item.oid } : null;
               } else {
-                setPickedIds(new Set());
+                clearSelection();
                 lastPickedRef.current = { lane: from, oid: item.oid };
                 select(
                   from,
@@ -550,7 +594,7 @@ export default function Board({
               batchPick
             ) {
               batchPick(from, pickedInfo.commits, to);
-              setPickedIds(new Set());
+              clearSelection();
             } else if (to === -2 || to === -3)
               transfer(from, item, from, to === -2 ? "revert" : "restore");
             else if (to >= 0)
@@ -564,6 +608,10 @@ export default function Board({
           return;
         }
         const d = drag.current;
+        if (d?.i === -1) e.currentTarget.focus({ preventScroll: true });
+        if (d?.clearOnClick && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 5) {
+          clearSelection();
+        }
         if (d && d.i >= 0 && dragX) {
           const a = order.filter((i) => i !== d.i);
           a.splice(Math.max(0, Math.round(dragX.x / pitch)), 0, d.i);
@@ -596,7 +644,13 @@ export default function Board({
               hits.add(n.id);
             }
           }
-          setPickedIds(hits);
+          // A box spanning columns selects only the source closest to its start.
+          const origin = (marquee.sx - v.x) / v.z;
+          const source = [...hits].map(id => tree.nodes.get(id)!)
+            .sort((a, b) => Math.abs(a.x + 65 - origin) - Math.abs(b.x + 65 - origin))[0];
+          setPickedIds(new Set([...hits].filter(id =>
+            tree.nodes.get(id)?.lane === source?.lane && tree.nodes.get(id)?.x === source?.x
+          )));
           return;
         }
         if (linking) {
@@ -613,6 +667,9 @@ export default function Board({
         }
         const a = drag.current;
         if (!a) return;
+        if (a.clearOnClick && Math.hypot(e.clientX - a.x, e.clientY - a.y) > 5) {
+          a.clearOnClick = false;
+        }
         const k = a.i < 0 ? 1 : v.z,
           p = {
             x: a.origin.x + (e.clientX - a.x) / k,
@@ -855,7 +912,7 @@ export default function Board({
               : linking.to === -2
                 ? "撤销提交"
                 : linking.to === -3
-                  ? "恢复到此版本"
+                  ? "恢复整个分支到此版本"
                   : linking.to < 0
                     ? linking.item
                       ? "直接拖到目标分支列即可挑选对齐，或拖到底部回滚"
@@ -868,10 +925,10 @@ export default function Board({
       {linking?.item && moving && (
         <div className="undoZones">
           <div data-undo="-2" className={linking.to === -2 ? "hot" : ""}>
-            撤销这次提交
+            撤销提交
           </div>
           <div data-undo="-3" className={linking.to === -3 ? "hot" : ""}>
-            恢复到此版本
+            恢复整个分支到此版本
           </div>
         </div>
       )}
@@ -891,7 +948,7 @@ export default function Board({
         <div className="batchBar" onPointerDown={(e) => e.stopPropagation()}>
           <Cherry size={14} />
           <span>
-            已框选 <b>{pickedInfo.commits.length}</b> 个提交（
+            已选 <b>{pickedInfo.commits.length}</b> 个提交（
             {rows[pickedInfo.sourceLane]?.name}）
           </span>
           <select
@@ -903,7 +960,7 @@ export default function Board({
               .filter((r) => r.name !== rows[pickedInfo.sourceLane]?.name)
               .map((r) => (
                 <option key={r.name} value={r.name}>
-                  合并到 {r.name}
+                  挑选到 {r.name}
                 </option>
               ))}
           </select>
@@ -916,13 +973,13 @@ export default function Board({
               );
               if (targetIdx >= 0) {
                 batchPick(pickedInfo.sourceLane, pickedInfo.commits, targetIdx);
-                setPickedIds(new Set());
+                clearSelection();
               }
             }}
           >
-            批量合并 ({pickedInfo.commits.length})
+            批量挑选 ({pickedInfo.commits.length})
           </button>
-          <button title="清除框选" onClick={() => setPickedIds(new Set())}>
+          <button title="清除框选" onClick={clearSelection}>
             <X size={14} />
           </button>
         </div>
@@ -942,20 +999,11 @@ export default function Board({
           ))}
         </select>
         <em />
-        <span className="legend">
-          <i className="dot ahead" />
-          领先/多出
-        </span>
-        <span className="legend">
-          <i className="dot behind" />
-          落后/缺少
-        </span>
-        <em />
         <div className="alignSwitch">
           <button
             className={alignMode === "compare" ? "chosen" : ""}
             onClick={() => setAlignMode("compare")}
-            title="按分支对比对齐（同义/cherry-pick 提交固定在同一行）"
+            title="按分支对比对齐（相同提交或等价补丁对齐）"
           >
             对比对齐
           </button>
@@ -968,10 +1016,33 @@ export default function Board({
           </button>
         </div>
         <em />
-        <button title="按领先程度排列画布分支" onClick={sortByAhead}>
-          <ArrowUpDown size={13} />
-          按领先排序
-        </button>
+        <details className="canvasOptions" onKeyDown={e => {
+          if (e.key === "Escape") e.currentTarget.open = false;
+        }} onBlur={e => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) {
+            e.currentTarget.open = false;
+          }
+        }}>
+          <summary>更多</summary>
+          <div>
+            <span className="legend">
+              <i className="dot ahead" />
+              领先/多出
+            </span>
+            <span className="legend">
+              <i className="dot behind" />
+              落后/缺少
+            </span>
+            <button title="按领先程度排列画布分支"
+              disabled={order.some(i => !compare[rows[i].name])}
+              onClick={e => {
+                sortByAhead();
+                e.currentTarget.closest("details")!.open = false;
+              }}>
+              <ArrowUpDown size={13} /> 按领先排序
+            </button>
+          </div>
+        </details>
       </div>
       <div className="tools" onPointerDown={(e) => e.stopPropagation()}>
         <button
@@ -1012,12 +1083,20 @@ export default function Board({
           <LayoutGrid />
         </button>
       </div>
+      <details
+        ref={help}
+        className="shortcutHelp"
+        onPointerDown={(e) => e.stopPropagation()}
+        onBlur={(e) => { e.currentTarget.open = false; }}
+      >
+        <summary>画布快捷键</summary>
+      </details>
       <div className="shortcutBar" onPointerDown={(e) => e.stopPropagation()}>
         <span>
           <kbd>左键</kbd> 拖动画布
         </span>
         <span>
-          <kbd>右键</kbd> 框选节点
+          <kbd>右键</kbd> 单列框选
         </span>
         <span>
           <kbd>⌘</kbd>+<kbd>单击</kbd> 多选

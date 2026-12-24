@@ -11,20 +11,28 @@ export type Node = {
   y: number;
 };
 
-function normalizeTitle(title: string) {
-  return title.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-function sameCommit(a: Commit, b: Commit) {
-  if (a.oid === b.oid) return true;
-  const ta = normalizeTitle(a.title);
-  const tb = normalizeTitle(b.title);
-  if (!ta || ta !== tb) return false;
-  return ta.length >= 3 || (a.author === b.author && a.time === b.time);
+// A repeated patch in a lane is ambiguous (e.g. apply, revert, reapply).
+// Suppress that match across all lanes so identical OIDs always share a row.
+function rowKeys(order: number[], logs: Record<number, Commit[]>, patches: Record<string, string>) {
+  const ambiguous = new Set<string>();
+  for (const lane of order) {
+    const seen = new Set<string>();
+    for (const commit of logs[lane] ?? []) {
+      const patch = patches[commit.oid];
+      if (!patch) continue;
+      if (seen.has(patch)) ambiguous.add(patch);
+      seen.add(patch);
+    }
+  }
+  return (c: Commit) => {
+    const patch = patches[c.oid];
+    return patch && !ambiguous.has(patch) ? "p:" + patch : "o:" + c.oid;
+  };
 }
 
 // Longest Common Subsequence between two commit histories (newest -> oldest).
-function matchLCS(a: Commit[], b: Commit[]): Array<[Commit, Commit]> {
+function matchLCS(a: Commit[], b: Commit[], key: (c: Commit) => string): Array<[Commit, Commit]> {
+  const sameCommit = (x: Commit, y: Commit) => key(x) === key(y);
   const m = a.length,
     n = b.length;
   if (!m || !n) return [];
@@ -55,11 +63,12 @@ function matchLCS(a: Commit[], b: Commit[]): Array<[Commit, Commit]> {
 export type AlignMode = "compare" | "topo";
 
 // Branch-comparison alignment layout:
-// Groups equivalent commits across branches (same OID or same normalized title,
+// Groups equivalent commits across branches (same OID or unambiguous matching patch,
 // even if cherry-picked out of chronological order) onto the exact same horizontal row.
 function compareLayout(
   order: number[],
   logs: Record<number, Commit[]>,
+  keyFor: (c: Commit) => string,
   baseIndex?: number,
 ) {
   type RowGroup = {
@@ -75,7 +84,6 @@ function compareLayout(
       : order[0];
 
   const groups = new Map<string, RowGroup>();
-  const oidToKey = new Map<string, string>();
   let seq = 0;
 
   // Process anchor branch first so its keys & positions establish the backbone
@@ -86,22 +94,8 @@ function compareLayout(
 
   for (const lane of laneOrder) {
     const list = logs[lane] ?? [];
-    const seenTitle = new Map<string, number>();
     list.forEach((c, idx) => {
-      let key = oidToKey.get(c.oid);
-      if (!key) {
-        const norm = normalizeTitle(c.title);
-        if (norm.length >= 3) {
-          const occ = seenTitle.get(norm) ?? 0;
-          seenTitle.set(norm, occ + 1);
-          key = `t:${norm}#${occ}`;
-        } else if (norm.length >= 1) {
-          key = `s:${norm}:${c.author}:${c.time}`;
-        } else {
-          key = `o:${c.oid}`;
-        }
-        oidToKey.set(c.oid, key);
-      }
+      const key = keyFor(c);
       let g = groups.get(key);
       if (!g) {
         g = {
@@ -148,7 +142,9 @@ function compareLayout(
       rowNodes.push(node);
     }
     if (rowNodes.length >= 2) {
-      for (const rn of rowNodes) alignedOids.add(rn.commit.oid);
+      if (row.byLane.has(baseIndex ?? anchorIdx)) {
+        for (const rn of rowNodes) alignedOids.add(rn.commit.oid);
+      }
       for (let k = 0; k < rowNodes.length - 1; k++) {
         alignedPairs.push({ a: rowNodes[k], b: rowNodes[k + 1] });
       }
@@ -189,19 +185,23 @@ function compareLayout(
 
 // Each visible ref has a lane, and equivalent commits (same OID or cherry-picked)
 // are aligned on the exact same horizontal row across branches.
-export function layout(
-  order: number[],
-  logs: Record<number, Commit[]>,
-  options?: {
+type LayoutOptions = {
     baseIndex?: number;
     compare?: Record<string, BranchStatus>;
     names?: string[];
     alignMode?: AlignMode;
-  },
-) {
+    patches?: Record<string, string>;
+};
+export function layout(order: number[], logs: Record<number, Commit[]>, options?: LayoutOptions) {
+  const keyFor = rowKeys(order, logs, options?.patches ?? {});
   if ((options?.alignMode ?? "topo") === "compare") {
-    return compareLayout(order, logs, options?.baseIndex);
+    return compareLayout(order, logs, keyFor, options?.baseIndex);
   }
+  return topology(order, logs, keyFor, options) ??
+    topology(order, logs, c => c.oid, options)!;
+}
+
+function topology(order: number[], logs: Record<number, Commit[]>, keyFor: (c: Commit) => string, options?: LayoutOptions) {
   const nodes = new Map<string, Node>();
   const claim = (c: Commit, lane: number, column = order.indexOf(lane)) => {
     if (!nodes.has(c.oid))
@@ -284,7 +284,7 @@ export function layout(
     const anchorLog = logs[anchorIdx];
     for (const i of order) {
       if (i === anchorIdx || !logs[i]?.length) continue;
-      for (const [ca, cb] of matchLCS(anchorLog, logs[i])) {
+      for (const [ca, cb] of matchLCS(anchorLog, logs[i], keyFor)) {
         if (ca.oid === cb.oid) continue;
         const na = nodes.get(ca.oid);
         const nb = nodes.get(cb.oid);
@@ -359,6 +359,11 @@ export function layout(
       remaining.set(gc, left);
       if (left === 0) queue.push(gc);
     }
+  }
+  // Cross-lane constraints must never override a real parent edge.
+  if (alignedPairs.length && (level.size !== groupIds.size ||
+      [...nodes.values()].some(n => parents(n).some(p => find(n.id) === find(p.id))))) {
+    return null;
   }
   for (const g of groupIds) {
     if (!level.has(g)) placeGroup(g);
