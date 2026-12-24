@@ -69,6 +69,7 @@ import {
 } from "./Settings";
 import {
   CustomSelect,
+  MultiSelect,
   DateRangePicker,
   dateFilterBounds,
   emptyDateFilter,
@@ -1115,7 +1116,7 @@ function App() {
   const [filterText, setFilterText] = useState("");
   const [filterRegex, setFilterRegex] = useState(false);
   const [filterCase, setFilterCase] = useState(false);
-  const [filterAuthor, setFilterAuthor] = useState("");
+  const [filterAuthors, setFilterAuthors] = useState<string[]>([]);
   const [dateFilter, setDateFilter] = useState<DateFilter>(emptyDateFilter);
 
   function sortByAhead() {
@@ -1143,7 +1144,7 @@ function App() {
 
   const hasFilter = !!(
     filterText.trim() ||
-    filterAuthor ||
+    filterAuthors.length > 0 ||
     dateFilter.preset !== "all"
   );
 
@@ -1158,11 +1159,12 @@ function App() {
         re = null;
       }
     }
+    const authorSet = filterAuthors.length ? new Set(filterAuthors) : null;
     const { min: minTime, max: maxTime } = dateFilterBounds(dateFilter);
     const hits = new Set<string>();
     for (const list of Object.values(logs)) {
       for (const c of list) {
-        if (filterAuthor && c.author !== filterAuthor) continue;
+        if (authorSet && !authorSet.has(c.author)) continue;
         if (minTime > 0 && c.time < minTime) continue;
         if (maxTime > 0 && c.time > maxTime) continue;
         if (text) {
@@ -1184,7 +1186,7 @@ function App() {
     filterText,
     filterRegex,
     filterCase,
-    filterAuthor,
+    filterAuthors,
     dateFilter,
     logs,
   ]);
@@ -1262,15 +1264,13 @@ function App() {
             Cc
           </button>
         </div>
-        <CustomSelect
+        <MultiSelect
           icon={<User size={13} />}
-          value={filterAuthor}
-          options={[
-            { value: "", label: "全部用户" },
-            ...allAuthors.map((a) => ({ value: a, label: a })),
-          ]}
-          onChange={(val) => setFilterAuthor(val)}
-          title="按提交用户筛选"
+          values={filterAuthors}
+          placeholder="全部用户"
+          options={allAuthors.map((a) => ({ value: a, label: a }))}
+          onChange={setFilterAuthors}
+          title="按提交用户多选筛选"
         />
         <DateRangePicker value={dateFilter} onChange={setDateFilter} />
         {hasFilter && (
@@ -1280,7 +1280,7 @@ function App() {
               className="filterClear"
               onClick={() => {
                 setFilterText("");
-                setFilterAuthor("");
+                setFilterAuthors([]);
                 setDateFilter(emptyDateFilter);
               }}
             >

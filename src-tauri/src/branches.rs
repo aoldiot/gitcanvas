@@ -220,9 +220,62 @@ fn find_linked_worktree(p: &str, name: &str) -> Result<Option<(String, bool)>, S
     Ok(check_entry(&cur_path, &cur_branch, cur_prunable))
 }
 
-fn remove_linked_worktree(p: &str, wt_path: &str, is_prunable: bool, force: bool) -> Result<(), String> {
+fn cleanup_stale_worktree_admin(p: &str, wt_path: &str, branch_name: &str) -> Result<bool, String> {
+    let common = git(p, &["rev-parse", "--git-common-dir"])?;
+    let common_raw = common.trim_end_matches(['\r', '\n']);
+    let root = git(p, &["rev-parse", "--show-toplevel"])?;
+    let root_path = std::path::Path::new(root.trim_end_matches(['\r', '\n']));
+    let common_dir = if std::path::Path::new(common_raw).is_absolute() {
+        std::path::PathBuf::from(common_raw)
+    } else {
+        root_path.join(common_raw)
+    };
+    let worktrees_dir = common_dir.join("worktrees");
+    if !worktrees_dir.is_dir() {
+        return Ok(false);
+    }
+    let target_ref = format!("ref: refs/heads/{branch_name}");
+    let wt_norm = std::fs::canonicalize(wt_path).unwrap_or_else(|_| std::path::PathBuf::from(wt_path));
+    let mut removed = false;
+    if let Ok(entries) = std::fs::read_dir(&worktrees_dir) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let head_txt = std::fs::read_to_string(dir.join("HEAD")).unwrap_or_default();
+            let gitdir_txt = std::fs::read_to_string(dir.join("gitdir")).unwrap_or_default();
+            let gitdir_trimmed = gitdir_txt.trim();
+            let entry_wt = std::path::Path::new(gitdir_trimmed)
+                .parent()
+                .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+            let path_matches = entry_wt.as_ref().is_some_and(|p| *p == wt_norm)
+                || gitdir_trimmed.starts_with(wt_path);
+            if head_txt.trim() == target_ref && path_matches {
+                std::fs::remove_dir_all(&dir)
+                    .map_err(|e| format!("清理失效工作树元数据失败：{e}"))?;
+                removed = true;
+            }
+        }
+    }
+    if removed {
+        let _ = git(p, &["worktree", "prune"]);
+    }
+    Ok(removed)
+}
+
+fn remove_linked_worktree(
+    p: &str,
+    wt_path: &str,
+    branch_name: &str,
+    is_prunable: bool,
+    force: bool,
+) -> Result<(), String> {
     if is_prunable || !std::path::Path::new(wt_path).exists() {
         git(p, &["worktree", "prune"])?;
+        if find_linked_worktree(p, branch_name)?.is_some() {
+            cleanup_stale_worktree_admin(p, wt_path, branch_name)?;
+        }
         return Ok(());
     }
     let res = if force {
@@ -230,13 +283,22 @@ fn remove_linked_worktree(p: &str, wt_path: &str, is_prunable: bool, force: bool
     } else {
         git(p, &["worktree", "remove", wt_path])
     };
-    res.map_err(|e| {
-        if !force && (e.contains("modified") || e.contains("untracked") || e.contains("--force")) {
-            format!("工作树 {wt_path} 内存在未提交或未跟踪文件，无法安全移除。如确认丢弃，请勾选「强制删除」后点击「移除 Worktree 并删除分支」。")
-        } else {
-            format!("移除工作树 {wt_path} 失败：{e}")
+    if let Err(e) = res {
+        if e.contains("does not point back")
+            || e.contains("validation failed")
+            || e.contains("is not a working tree")
+        {
+            if cleanup_stale_worktree_admin(p, wt_path, branch_name)? {
+                return Ok(());
+            }
         }
-    })?;
+        if !force && (e.contains("modified") || e.contains("untracked") || e.contains("--force")) {
+            return Err(format!(
+                "工作树 {wt_path} 内存在未提交或未跟踪文件，无法安全移除。如确认丢弃，请勾选「强制删除」后点击「移除 Worktree 并删除分支」。"
+            ));
+        }
+        return Err(format!("移除工作树 {wt_path} 失败：{e}"));
+    }
     Ok(())
 }
 
@@ -299,7 +361,7 @@ pub(crate) fn run(
             }
             if let Some((wt_path, is_prunable)) = find_linked_worktree(p, name)? {
                 if remove_wt {
-                    remove_linked_worktree(p, &wt_path, is_prunable, false)?;
+                    remove_linked_worktree(p, &wt_path, name, is_prunable, false)?;
                 } else if is_prunable {
                     return Err(format!(
                         "分支 {name} 关联的工作树（worktree）目录已失效：{wt_path}，无法直接删除。请点击「移除 Worktree 并删除分支」清理残留记录并删除该分支。"
@@ -345,7 +407,7 @@ pub(crate) fn run(
             }
             if let Some((wt_path, is_prunable)) = find_linked_worktree(p, name)? {
                 if remove_wt {
-                    remove_linked_worktree(p, &wt_path, is_prunable, true)?;
+                    remove_linked_worktree(p, &wt_path, name, is_prunable, true)?;
                 } else if is_prunable {
                     return Err(format!(
                         "分支 {name} 关联的工作树（worktree）目录已失效：{wt_path}，无法直接删除。请点击「移除 Worktree 并删除分支」清理残留记录并删除该分支。"
@@ -516,6 +578,18 @@ mod tests {
         run(p, BranchOp::DeleteWithWorktree, "feat-wt", &oid, "", &oid).unwrap();
         assert!(!wt.exists());
         assert!(git(p, &["show-ref", "--verify", "--quiet", "refs/heads/feat-wt"]).is_err());
+
+        // Broken worktree where directory no longer points back to .git/worktrees/*
+        let wt2 = root.join("wt-broken");
+        git(p, &["branch", "feat-broken"]).unwrap();
+        let oid2 = git(p, &["rev-parse", "refs/heads/feat-broken"]).unwrap().trim().to_owned();
+        git(p, &["worktree", "add", wt2.to_str().unwrap(), "feat-broken"]).unwrap();
+        fs::remove_file(wt2.join(".git")).unwrap();
+        fs::write(wt2.join(".git"), "gitdir: /tmp/unrelated\n").unwrap();
+
+        run(p, BranchOp::DeleteWithWorktree, "feat-broken", &oid2, "", &oid2).unwrap();
+        assert!(wt2.exists()); // unrelated directory must not be deleted
+        assert!(git(p, &["show-ref", "--verify", "--quiet", "refs/heads/feat-broken"]).is_err());
 
         fs::remove_dir_all(root).unwrap();
     }

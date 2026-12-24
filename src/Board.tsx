@@ -132,16 +132,24 @@ export default function Board({
   const moving =
     linking && Math.hypot(linking.x - linking.sx, linking.y - linking.sy) > 5;
   const baseIndex = rows.findIndex((r) => r.name === base);
+  const visibleLogs = useMemo(() => {
+    if (!filterMatched) return logs;
+    const filtered: Record<number, Commit[]> = {};
+    for (const lane of order) {
+      filtered[lane] = (logs[lane] ?? []).filter((c) => filterMatched.has(c.oid));
+    }
+    return filtered;
+  }, [logs, order, filterMatched]);
   const tree = useMemo(
     () =>
-      layout(order, logs, {
+      layout(order, visibleLogs, {
         baseIndex,
         compare,
         names: rows.map((r) => r.name),
         alignMode,
         patches,
       }),
-    [order, logs, baseIndex, compare, rows, alignMode, patches],
+    [order, visibleLogs, baseIndex, compare, rows, alignMode, patches],
   );
   const patchMatches = useMemo(()=>{
     const ids=new Set<string>();
@@ -189,6 +197,9 @@ export default function Board({
   const panMode = hand || spaceHeld;
 
   const [v, view] = useState<View>({ x: 0, y: 0, z: 1 });
+  const [boardSize, setBoardSize] = useState({ w: 960, h: 640 });
+  const [miniOpen, setMiniOpen] = useState(true);
+  const miniDrag = useRef(false);
   // Preview the gesture with a transform, then lay out enlarged text and SVGs
   // at their final size. Keep a full-size layout for very small fit views.
   const [layoutZoom, setLayoutZoom] = useState(1);
@@ -306,12 +317,14 @@ export default function Board({
     const board = el.current!;
     let width = board.clientWidth;
     let height = board.clientHeight;
+    if (width && height) setBoardSize({ w: width, h: height });
     const observer = new ResizeObserver(() => {
       if (!board.clientWidth || !board.clientHeight) return;
       const dx = (board.clientWidth - width) / 2;
       const dy = (board.clientHeight - height) / 2;
       width = board.clientWidth;
       height = board.clientHeight;
+      setBoardSize({ w: width, h: height });
       if (dx || dy) view(old => ({
         ...old,
         x: old.x >= 18 ? Math.max(18, old.x + dx) : old.x + dx,
@@ -848,11 +861,6 @@ export default function Board({
                 "commit " +
                 (introduced.has(c.oid) ? "introduced " : "") +
                 (pickedIds.has(id) ? "picked " : "") +
-                (filterMatched
-                  ? filterMatched.has(c.oid)
-                    ? "filterMatch "
-                    : "filterDim "
-                  : "") +
                 (isAligned ? "alignedCommit " : "") +
                 (isExtra ? "extraCommit " : "") +
                 (isMissing ? "missingCommit " : "") +
@@ -1015,6 +1023,136 @@ export default function Board({
       {(feedback || panMode) && <div className="viewHint" role="status">
         {panMode ? spaceHeld && !hand ? "临时平移 · 松开空格退出" : "平移模式 · Esc 或点击箭头恢复选择" : feedback}
       </div>}
+      <div className="minimapWrap" onPointerDown={(e) => e.stopPropagation()}>
+        {miniOpen ? (() => {
+          const MW = 176;
+          const MH = 112;
+          const headerVals = [...tree.headers.values()];
+          const minX = -20;
+          const maxX = Math.max(tree.width + 40, 260);
+          const minY = Math.min(0, ...(headerVals.length ? headerVals : [0])) - 20;
+          const maxY = Math.max(tree.height + 60, 320);
+          const worldW = Math.max(1, maxX - minX);
+          const worldH = Math.max(1, maxY - minY);
+          const scale = Math.min((MW - 14) / worldW, (MH - 14) / worldH);
+          const offX = (MW - worldW * scale) / 2 - minX * scale;
+          const offY = (MH - worldH * scale) / 2 - minY * scale;
+          const toX = (wx: number) => wx * scale + offX;
+          const toY = (wy: number) => wy * scale + offY;
+          const vpX = toX(-v.x / v.z);
+          const vpY = toY(-v.y / v.z);
+          const vpW = Math.max(14, (boardSize.w / v.z) * scale);
+          const vpH = Math.max(10, (boardSize.h / v.z) * scale);
+          const panFromEvent = (e: React.PointerEvent<SVGSVGElement>) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const mx = e.clientX - rect.left;
+            const my = e.clientY - rect.top;
+            const wx = (mx - offX) / scale;
+            const wy = (my - offY) / scale;
+            view((o) => ({
+              ...o,
+              x: Math.round(boardSize.w / 2 - wx * o.z),
+              y: Math.round(boardSize.h / 2 - wy * o.z),
+            }));
+          };
+          return (
+            <div className="minimap">
+              <div className="minimapHead">
+                <span>画布预览</span>
+                <button
+                  type="button"
+                  title="收起画布预览"
+                  onClick={() => setMiniOpen(false)}
+                >
+                  <Minus size={12} />
+                </button>
+              </div>
+              <svg
+                width={MW}
+                height={MH}
+                className="minimapSvg"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  miniDrag.current = true;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  panFromEvent(e);
+                }}
+                onPointerMove={(e) => {
+                  if (!miniDrag.current) return;
+                  e.stopPropagation();
+                  panFromEvent(e);
+                }}
+                onPointerUp={(e) => {
+                  miniDrag.current = false;
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onLostPointerCapture={() => {
+                  miniDrag.current = false;
+                }}
+              >
+                {order.map((lane, col) => {
+                  const hy = tree.headers.get(lane) ?? 30;
+                  const colNodes = [...tree.nodes.values()].filter((n) => n.lane === lane);
+                  const lastY = colNodes.length
+                    ? Math.max(...colNodes.map((n) => n.y))
+                    : hy + 60;
+                  const x = toX(col * pitch + 18);
+                  return (
+                    <g key={lane}>
+                      <line
+                        x1={x}
+                        y1={toY(hy + 20)}
+                        x2={x}
+                        y2={toY(lastY)}
+                        stroke={colors[lane % 5]}
+                        strokeOpacity={0.55}
+                        strokeWidth={1.6}
+                      />
+                      <rect
+                        x={toX(col * pitch)}
+                        y={toY(hy)}
+                        width={Math.max(8, 174 * scale)}
+                        height={Math.max(3, 44 * scale)}
+                        rx={1.5}
+                        fill={colors[lane % 5]}
+                        fillOpacity={0.85}
+                      />
+                    </g>
+                  );
+                })}
+                {[...tree.nodes.values()].map((n) => (
+                  <circle
+                    key={n.id}
+                    cx={toX(n.x)}
+                    cy={toY(n.y)}
+                    r={pickedIds.has(n.id) || active === n.commit.oid ? 2.6 : 1.7}
+                    fill={colors[n.lane % 5]}
+                  />
+                ))}
+                <rect
+                  className="minimapViewport"
+                  x={Math.max(1, Math.min(MW - vpW - 1, vpX))}
+                  y={Math.max(1, Math.min(MH - vpH - 1, vpY))}
+                  width={Math.min(MW - 2, vpW)}
+                  height={Math.min(MH - 2, vpH)}
+                  rx={3}
+                />
+              </svg>
+            </div>
+          );
+        })() : (
+          <button
+            type="button"
+            className="minimapToggleBtn"
+            title="展开画布预览"
+            onClick={() => setMiniOpen(true)}
+          >
+            画布预览
+          </button>
+        )}
+      </div>
       <div className="tools" onPointerDown={(e) => e.stopPropagation()}>
         <button
           title="选择模式 · 单击查看，⌘ / Ctrl 单击多选"

@@ -3640,7 +3640,6 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   font-size: 12px;
   line-height: 1.5;
 }
-
 .branchUpdateList {
   max-height: 46vh;
   overflow: auto;
@@ -3660,4 +3659,70 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   grid-column: 1 / -1;
   font-size: 12px;
   white-space: pre-wrap;
+}
+.multiOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.multiOption input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  pointer-events: none;
+}
+.cSelectBtn.active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.minimapWrap {
+  position: absolute;
+  left: 14px;
+  bottom: 52px;
+  z-index: 4;
+}
+.minimap {
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px var(--shade);
+  overflow: hidden;
+  backdrop-filter: blur(8px);
+}
+.minimapHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+.minimapHead button {
+  padding: 2px;
+  color: var(--muted);
+}
+.minimapSvg {
+  display: block;
+  cursor: grab;
+  background: var(--bg);
+}
+.minimapSvg:active {
+  cursor: grabbing;
+}
+.minimapViewport {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+.minimapToggleBtn {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px var(--shade);
 }

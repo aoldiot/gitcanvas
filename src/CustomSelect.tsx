@@ -74,6 +74,105 @@ export function CustomSelect({
   );
 }
 
+export function MultiSelect({
+  icon,
+  values,
+  options,
+  placeholder,
+  onChange,
+  title,
+}: {
+  icon?: ReactNode;
+  values: string[];
+  options: SelectOption[];
+  placeholder: string;
+  onChange: (values: string[]) => void;
+  title?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const selectedSet = new Set(values);
+  const label =
+    values.length === 0
+      ? placeholder
+      : values.length === 1
+        ? (options.find((o) => o.value === values[0])?.label ?? values[0])
+        : `已选 ${values.length} 人`;
+
+  function toggle(val: string) {
+    if (selectedSet.has(val)) {
+      onChange(values.filter((v) => v !== val));
+    } else {
+      onChange([...values, val]);
+    }
+  }
+
+  return (
+    <div ref={ref} className="cSelect">
+      <button
+        type="button"
+        className={"cSelectBtn " + (open ? "open" : "") + (values.length ? " active" : "")}
+        title={title}
+        onClick={() => setOpen(!open)}
+      >
+        {icon}
+        <span className="cSelectVal">{label}</span>
+        <ChevronDown size={13} className="cSelectCaret" />
+      </button>
+      {open && (
+        <div className="cSelectMenu multiMenu">
+          <button
+            type="button"
+            className={values.length === 0 ? "selected" : ""}
+            onClick={() => onChange([])}
+          >
+            <span>{placeholder}</span>
+            {values.length === 0 && <Check size={13} />}
+          </button>
+          {options.map((o) => {
+            const checked = selectedSet.has(o.value);
+            return (
+              <button
+                key={o.value}
+                type="button"
+                className={checked ? "selected" : ""}
+                onClick={() => toggle(o.value)}
+              >
+                <span className="multiOption">
+                  <input
+                    type="checkbox"
+                    readOnly
+                    checked={checked}
+                    tabIndex={-1}
+                  />
+                  <span>{o.label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export type DateFilter = {
   preset: "all" | "today" | "3d" | "7d" | "30d" | "custom";
   from: string; // YYYY-MM-DD
