@@ -263,18 +263,32 @@ export default function Board({
         rows.find((r) => r.name !== rows[pickedInfo?.sourceLane ?? -1]?.name)
           ?.name ??
         "");
+  function centerOnBase(keepZoom = false) {
+    const e = el.current;
+    if (!e?.clientWidth) return;
+    const z = keepZoom ? v.z : 1;
+    const anchorLane =
+      baseIndex >= 0 && order.includes(baseIndex) ? baseIndex : order[0];
+    const baseCol = Math.max(0, order.indexOf(anchorLane));
+    const baseHeaderY = tree.headers.get(anchorLane) ?? 32;
+    const scaledW = tree.width * z;
+    const x =
+      scaledW <= e.clientWidth - 48
+        ? Math.round((e.clientWidth - scaledW) / 2)
+        : Math.round(e.clientWidth / 2 - (baseCol * pitch + (pitch - 12) / 2) * z);
+    const y = Math.round(28 - baseHeaderY * z);
+    view({ x, y, z });
+  }
   function fit(all = true) {
     const e = el.current!;
     if (!e?.clientWidth) return;
-    const next = all
-      ? fitView(e.clientWidth, e.clientHeight - (pickedInfo ? 75 : 0), tree, true)
-      : {
-          z: 1,
-          x: Math.round(Math.max(24, (e.clientWidth - tree.width) / 2)),
-          y: 20,
-        };
+    if (!all) {
+      centerOnBase(false);
+      return;
+    }
+    const next = fitView(e.clientWidth, e.clientHeight - (pickedInfo ? 75 : 0), tree, true);
     view(next);
-    if (all) announce("已适应全部可见分支 · " + order.length + " 列");
+    announce("已适应全部可见分支 · " + order.length + " 列");
   }
   // Keep the same point in view on resize without resetting manual zoom or pan.
   useLayoutEffect(() => {
@@ -332,27 +346,9 @@ export default function Board({
     if (best) anchorRef.current = { oid: best.oid, y: best.y };
   }, [v.y, v.z, tree]);
   useLayoutEffect(() => {
-    if (!focus) return;
-    const x = order.indexOf(selected) * pitch;
-    const headerY = tree.headers.get(selected) ?? 30;
-    view((o) => ({
-      ...o,
-      x: Math.min(
-        20,
-        Math.max(
-          el.current!.clientWidth - tree.width * o.z - 20,
-          el.current!.clientWidth / 2 - (x + pitch / 2) * o.z,
-        ),
-      ),
-      y: Math.min(
-        72,
-        Math.max(
-          el.current!.clientHeight - tree.height * o.z - 64,
-          el.current!.clientHeight * 0.22 - headerY * o.z,
-        ),
-      ),
-    }));
-  }, [focus]);
+    if (!focus || !visible) return;
+    centerOnBase(false);
+  }, [focus, visible]);
   useEffect(() => {
     const app = new Application();
     let dead = false,

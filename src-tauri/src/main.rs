@@ -267,7 +267,10 @@ fn main() {
             work::work_status,
             work::watch_work,
             work::file_diff,
-            work::edit_work
+            work::edit_work,
+            work::stash_list,
+            work::stash_restore_files,
+            work::stash_drop
         ])
         .run(tauri::generate_context!())
         .expect("GitCanvas failed to start")

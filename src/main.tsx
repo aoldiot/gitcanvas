@@ -5,7 +5,13 @@ import { mergeLabel } from "./workModel";
 import { ScanDialog } from "./ScanDialog";
 import { CreateDialog, CloneDialog, ConnectionDialog } from "./Connections";
 import { RemoteCompare, useTracking } from "./RemoteCompare";
-import { PullDialog } from "./PullDialog";
+import {
+  PullDialog,
+  type PullOptions,
+  type PullPreloaded,
+  type PullPreview,
+  type PullStrategy,
+} from "./PullDialog";
 import { each, repositoryReads } from "./repository";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef, useMemo } from "react";
@@ -123,7 +129,10 @@ const reads = repositoryReads(
 );
 
 function App() {
-  const [pullOpen, setPullOpen] = useState<{initial?:{remote:string;name:string;cached?:string}}>();
+  const [pullOpen, setPullOpen] = useState<{
+    initial?: { remote: string; name: string; cached?: string };
+    preloaded?: PullPreloaded;
+  }>();
   const [createOpen, setCreateOpen] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [connectionsOpen, setConnectionsOpen] = useState(false);
@@ -135,7 +144,7 @@ function App() {
     return ()=>clearTimeout(timer);
   }, [introduced]);
   const remoteBusy = useRef(false);
-  const [remoteError, setRemoteError] = useState<{op: "push" | "fetch"; detail: string; remote?:string}>();
+  const [remoteError, setRemoteError] = useState<{op: "push" | "fetch" | "pull"; detail: string; remote?:string}>();
   const [pushChoices, setPushChoices] = useState<PushTarget[]>([]);
   const generation = useRef(0);
 
@@ -433,6 +442,80 @@ function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [repo, busy, undoInfo, rows]);
+  async function quickPull(initial?: { remote: string; name: string; cached?: string }) {
+    if (activeRepo.current !== repo) return;
+    if (!repo || busy || remoteBusy.current) {
+      if (!repo) say("请先打开本地仓库");
+      return;
+    }
+    remoteBusy.current = true;
+    B(true);
+    setBusyText(initial?.cached ? "正在合并已获取的远程分支…" : "正在拉取远程代码…");
+    let keptToken: number | undefined;
+    try {
+      const opt = await invoke<PullOptions>("pull_options", { path: repo });
+      if (activeRepo.current !== repo) return;
+      const remote = initial?.remote || opt.remote || opt.remotes[0] || "";
+      if (!remote) throw Error("此仓库还没有配置远程仓库。");
+      const upstream = remote === opt.remote ? opt.branch : "";
+      const branch = initial?.name || upstream || opt.current;
+      const strategy: PullStrategy = initial?.cached ? "merge" : opt.strategy;
+      const plan = await invoke<PullPreview>("pull_preview", {
+        path: repo,
+        request: {
+          current: opt.current,
+          head: opt.head,
+          remote,
+          branch,
+          strategy,
+          cached: initial?.cached,
+        },
+      });
+      if (activeRepo.current !== repo) {
+        void invoke("pull_cancel", { token: plan.token }).catch(() => {});
+        return;
+      }
+      if (plan.incoming === 0) {
+        void invoke("pull_cancel", { token: plan.token }).catch(() => {});
+        await Promise.all([reloadRemote(repo), reloadTracking(repo)]);
+        say(`${opt.current} 已是最新，无需拉取`);
+        return;
+      }
+      if (plan.files.length > 0 || !plan.result) {
+        keptToken = plan.token;
+        setPullOpen({
+          initial,
+          preloaded: {
+            options: opt,
+            remote,
+            branch,
+            strategy,
+            preview: plan,
+            autoEdit: plan.files.length > 0,
+          },
+        });
+        return;
+      }
+      const msg = await invoke<string>("pull_apply", { token: plan.token });
+      const ids = plan.commits
+        ? plan.commits.trimEnd().split("\n").filter(Boolean).map(parse).map((c) => c.oid)
+        : [];
+      await load(repo, opt.current, false, msg, (fresh) => {
+        const head = fresh.find((row) => row.head && row.name === opt.current);
+        if (head && ids.length) setIntroduced(new Set([...ids, head.oid]));
+      });
+    } catch (e) {
+      if (activeRepo.current !== repo) return;
+      if (keptToken !== undefined) {
+        void invoke("pull_cancel", { token: keptToken }).catch(() => {});
+      }
+      setRemoteError({ op: "pull", detail: String(e), remote: initial?.remote });
+    } finally {
+      remoteBusy.current = false;
+      B(false);
+      setBusyText("");
+    }
+  }
   async function quickRemote(op: "fetch" | "push", choice?: PushTarget, fetchName?:string) {
     if (activeRepo.current !== repo) return;
     if (!repo || busy || remoteBusy.current) {
@@ -528,11 +611,11 @@ function App() {
           disabled: busy,
           onClick: () => {
             if (row.head) {
-              setPullOpen({});
+              void quickPull();
             } else {
               const rb = remoteInfo?.branches.find((b) => b.name === row.name);
               if (rb) setComparison({ local: row, remote: rb });
-              else setPullOpen({});
+              else void quickPull();
             }
           },
         },
@@ -591,12 +674,12 @@ function App() {
       y: e.clientY,
       items: [
         {
-          label:"拉取到当前分支…",icon:<ArrowDownToLine size={14}/>,disabled:busy||!current,
-          onClick:()=>setPullOpen({initial:rb}),
+          label:"拉取到当前分支",icon:<ArrowDownToLine size={14}/>,disabled:busy||!current,
+          onClick:()=>void quickPull(rb),
         },
         {
           label:mergeLabel(rb.full, current?.name ?? "当前分支"),icon:<GitMerge size={14}/>,disabled:busy||!current,
-          onClick:()=>setPullOpen({initial:{remote:rb.remote,name:rb.name,cached:rb.oid}}),
+          onClick:()=>void quickPull({remote:rb.remote,name:rb.name,cached:rb.oid}),
         },
         {
           label:"与当前分支比较",icon:<GitCompareArrows size={14}/>,disabled:busy||!current,
@@ -1254,8 +1337,8 @@ function App() {
           </button>
           <button
             disabled={busy || !repo}
-            onClick={() => setPullOpen({})}
-            title={`预览并拉取 ${remoteInfo?.upstream || "当前上游"} 到 ${rows.find(r => r.head)?.name || "当前分支"} (git pull)`}
+            onClick={() => void quickPull()}
+            title={`拉取 ${remoteInfo?.upstream || "当前上游"} 到 ${rows.find(r => r.head)?.name || "当前分支"} (git pull)`}
           >
             <ArrowDownToLine size={15} />
             拉取
@@ -1356,7 +1439,7 @@ function App() {
                           {row.head ? (
                             <Tag size={14} className="headTagIcon" />
                           ) : (
-                            <GitBranch style={{ color: colors[i % 5] }} />
+                            <GitBranch style={{ color: "var(--muted)" }} />
                           )}
                           <span>{row.name}</span>
                           {branchTracks[row.name]?.behind > 0 && (
@@ -1365,7 +1448,7 @@ function App() {
                               title={`有 ${branchTracks[row.name].behind} 个远程更新待拉取`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (row.head) setPullOpen({});
+                                if (row.head) void quickPull();
                                 else {
                                   const rb = remoteInfo?.branches.find(
                                     (x) => x.name === row.name,
@@ -1533,7 +1616,7 @@ function App() {
                 filterMatched={filterMatched}
                 onIncoming={(local,remote)=>{
                   if(busy)return;
-                  if(local.head)setPullOpen({initial:remote});
+                  if(local.head)void quickPull(remote);
                   else setComparison({local,remote});
                 }}
                 onBranchContext={openBranchMenu}
@@ -2002,15 +2085,21 @@ function App() {
         </Modal>
       )}
       {remoteError && (
-        <Modal title={{push: "推送未完成", fetch: "获取未完成"}[remoteError.op]}
+        <Modal title={{push: "推送未完成", fetch: "获取未完成", pull: "拉取未完成"}[remoteError.op]}
           busy={busy} close={() => setRemoteError(undefined)}>
-          <p role="alert">请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。</p>
-          <details><summary>Git 详情</summary><pre>{remoteError.detail}</pre></details>
+          <p role="alert">
+            {remoteError.op === "pull"
+              ? "拉取远程代码失败，请检查工作区状态、网络或权限。"
+              : "请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。"}
+          </p>
+          <details open={remoteError.op === "pull"}><summary>Git 详情</summary><pre>{remoteError.detail}</pre></details>
           <div className="mergeActions">
             <button onClick={() => setRemoteError(undefined)}>关闭</button>
             <button disabled={busy} onClick={() => {
+              const err = remoteError;
               setRemoteError(undefined);
-              void quickRemote(remoteError.op, undefined, remoteError.remote);
+              if (err.op === "pull") void quickPull();
+              else void quickRemote(err.op, undefined, err.remote);
             }}>{remoteError.op === "push" ? "重新预览" : "重试"}</button>
           </div>
         </Modal>
@@ -2091,10 +2180,12 @@ function App() {
         fetchRemote={name=>quickRemote("fetch",undefined,name)}/>}
       {comparison && repo && <RemoteCompare repo={repo} local={comparison.local} remote={comparison.remote}
         close={()=>setComparison(undefined)} pull={()=>{
-          setComparison(undefined);setPullOpen({initial:comparison.remote});
+          const target = comparison.remote;
+          setComparison(undefined);
+          void quickPull(target);
         }}/>}
       {pullOpen && repo && (
-        <PullDialog key={repo} repo={repo} initial={pullOpen.initial}
+        <PullDialog key={repo} repo={repo} initial={pullOpen.initial} preloaded={pullOpen.preloaded}
           close={() => {
             setPullOpen(undefined);
             void reloadRemote(repo);

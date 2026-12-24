@@ -298,6 +298,216 @@ pub async fn edit_work(
     run_blocking(move || update_checked(&path, &expected, op, &value, fingerprint.as_deref())).await
 }
 
+#[derive(Serialize, Debug, Clone)]
+pub struct StashFile {
+    pub path: String,
+    pub status: String,
+    pub untracked: bool,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct StashEntry {
+    pub ref_name: String,
+    pub oid: String,
+    pub message: String,
+    pub time: i64,
+    pub files: Vec<StashFile>,
+}
+
+fn valid_stash_ref(r: &str) -> bool {
+    r.strip_prefix("stash@{")
+        .and_then(|s| s.strip_suffix('}'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn stash_files_for(p: &str, stash_ref: &str) -> Result<Vec<StashFile>, String> {
+    let mut files = Vec::new();
+    let raw = git(
+        p,
+        &[
+            "--no-optional-locks",
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-status",
+            "--no-renames",
+            "-z",
+            &format!("{stash_ref}^1"),
+            stash_ref,
+        ],
+    )?;
+    let mut parts = raw.split('\0').filter(|s| !s.is_empty());
+    while let (Some(st), Some(fp)) = (parts.next(), parts.next()) {
+        files.push(StashFile {
+            path: fp.to_owned(),
+            status: st.chars().next().unwrap_or('M').to_string(),
+            untracked: false,
+        });
+    }
+    let third = format!("{stash_ref}^3");
+    if git(p, &["--no-optional-locks", "rev-parse", "--verify", "-q", &third]).is_ok() {
+        let untracked_raw = git(
+            p,
+            &[
+                "--no-optional-locks",
+                "-c",
+                "core.quotePath=false",
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "-z",
+                &third,
+            ],
+        )?;
+        for fp in untracked_raw.split('\0').filter(|s| !s.is_empty()) {
+            if !files.iter().any(|f| f.path == fp) {
+                files.push(StashFile {
+                    path: fp.to_owned(),
+                    status: "?".into(),
+                    untracked: true,
+                });
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(crate) fn list_stashes(path: &str) -> Result<Vec<StashEntry>, String> {
+    let root = git(path, &["rev-parse", "--show-toplevel"])?;
+    let p = root.trim_end_matches(['\r', '\n']);
+    let raw = git(
+        p,
+        &["--no-optional-locks", "stash", "list", "--format=%gd%x00%H%x00%gs%x00%ct"],
+    )?;
+    let mut entries = Vec::new();
+    for line in raw.lines().filter(|l| !l.is_empty()) {
+        let mut cols = line.splitn(4, '\0');
+        let (Some(ref_name), Some(oid), Some(message), Some(time_str)) =
+            (cols.next(), cols.next(), cols.next(), cols.next())
+        else {
+            continue;
+        };
+        if !valid_stash_ref(ref_name) {
+            continue;
+        }
+        let files = stash_files_for(p, ref_name).unwrap_or_default();
+        entries.push(StashEntry {
+            ref_name: ref_name.to_owned(),
+            oid: oid.to_owned(),
+            message: message.to_owned(),
+            time: time_str.trim().parse().unwrap_or(0),
+            files,
+        });
+    }
+    Ok(entries)
+}
+
+pub(crate) fn restore_stash_files(
+    path: &str,
+    stash_ref: &str,
+    selected: &[String],
+    drop_after: bool,
+) -> Result<String, String> {
+    if !valid_stash_ref(stash_ref) {
+        return Err("储藏引用无效。".into());
+    }
+    if selected.is_empty() {
+        return Err("请至少选择一个要恢复的文件。".into());
+    }
+    let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
+    let root = git(path, &["rev-parse", "--show-toplevel"])?;
+    let p = root.trim_end_matches(['\r', '\n']);
+    let all_files = stash_files_for(p, stash_ref)?;
+    let mut chosen = Vec::with_capacity(selected.len());
+    for fp in selected {
+        let Some(meta) = all_files.iter().find(|f| f.path == *fp) else {
+            return Err(format!("储藏记录中未找到文件：{fp}"));
+        };
+        chosen.push(meta);
+    }
+    if drop_after && chosen.len() == all_files.len() {
+        git(p, &["stash", "pop", stash_ref])?;
+        return Ok(format!("已恢复全部 {} 个文件并移除储藏记录", chosen.len()));
+    }
+    for meta in &chosen {
+        if meta.untracked {
+            let spec = format!("{stash_ref}^3:{}", meta.path);
+            let out = crate::git_output(p, &["show", &spec])?;
+            if !out.status.success() {
+                return Err(format!(
+                    "恢复未跟踪文件 {} 失败：{}",
+                    meta.path,
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            let target = Path::new(p).join(&meta.path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+            }
+            fs::write(&target, &out.stdout)
+                .map_err(|e| format!("写入文件 {} 失败：{e}", meta.path))?;
+        } else if meta.status == "D" {
+            let target = Path::new(p).join(&meta.path);
+            if let Err(e) = fs::remove_file(&target) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("删除文件 {} 失败：{e}", meta.path));
+                }
+            }
+        } else {
+            git(
+                p,
+                &[
+                    "--literal-pathspecs",
+                    "restore",
+                    &format!("--source={stash_ref}"),
+                    "--worktree",
+                    "--",
+                    &meta.path,
+                ],
+            )?;
+        }
+    }
+    if drop_after {
+        git(p, &["stash", "drop", stash_ref])?;
+    }
+    Ok(format!(
+        "已恢复 {} 个文件到工作区{}",
+        chosen.len(),
+        if drop_after { "并移除储藏记录" } else { "" }
+    ))
+}
+
+pub(crate) fn drop_stash_entry(path: &str, stash_ref: &str) -> Result<(), String> {
+    if !valid_stash_ref(stash_ref) {
+        return Err("储藏引用无效。".into());
+    }
+    let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
+    let root = git(path, &["rev-parse", "--show-toplevel"])?;
+    let p = root.trim_end_matches(['\r', '\n']);
+    git(p, &["stash", "drop", stash_ref])?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stash_list(path: String) -> Result<Vec<StashEntry>, String> {
+    run_blocking(move || list_stashes(&path)).await
+}
+
+#[tauri::command]
+pub async fn stash_restore_files(
+    path: String,
+    stash_ref: String,
+    files: Vec<String>,
+    drop_after: bool,
+) -> Result<String, String> {
+    run_blocking(move || restore_stash_files(&path, &stash_ref, &files, drop_after)).await
+}
+
+#[tauri::command]
+pub async fn stash_drop(path: String, stash_ref: String) -> Result<(), String> {
+    run_blocking(move || drop_stash_entry(&path, &stash_ref)).await
+}
+
 // A single window follows the active worktree, including linked worktree indexes.
 static WATCH: std::sync::Mutex<Option<notify::RecommendedWatcher>> = std::sync::Mutex::new(None);
 
@@ -373,6 +583,50 @@ mod tests {
         fs::remove_file(root.join("next")).unwrap();
         wait();
         drop(_watch);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn stash_list_and_selective_restore() {
+        let root = crate::conflict::scratch().unwrap();
+        let path = root.to_str().unwrap();
+        git(path, &["init", "-q"]).unwrap();
+        git(path, &["config", "user.name", "Tester"]).unwrap();
+        git(path, &["config", "user.email", "t@example.com"]).unwrap();
+        fs::write(root.join("a.txt"), "base-a\n").unwrap();
+        fs::write(root.join("b.txt"), "base-b\n").unwrap();
+        git(path, &["add", "."]).unwrap();
+        git(path, &["commit", "-m", "init"]).unwrap();
+
+        fs::write(root.join("a.txt"), "changed-a\n").unwrap();
+        fs::write(root.join("b.txt"), "changed-b\n").unwrap();
+        fs::write(root.join("new.txt"), "brand-new\n").unwrap();
+        git(path, &["stash", "push", "-u", "-m", "my stash"]).unwrap();
+
+        let entries = list_stashes(path).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].ref_name, "stash@{0}");
+        let paths: Vec<&str> = entries[0].files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&"a.txt"));
+        assert!(paths.contains(&"b.txt"));
+        assert!(paths.contains(&"new.txt"));
+
+        // Restore only a.txt and new.txt, keep b.txt untouched and keep stash
+        restore_stash_files(
+            path,
+            "stash@{0}",
+            &["a.txt".into(), "new.txt".into()],
+            false,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "changed-a\n");
+        assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "base-b\n");
+        assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "brand-new\n");
+        assert_eq!(list_stashes(path).unwrap().len(), 1);
+
+        drop_stash_entry(path, "stash@{0}").unwrap();
+        assert!(list_stashes(path).unwrap().is_empty());
+
         fs::remove_dir_all(root).unwrap();
     }
 }

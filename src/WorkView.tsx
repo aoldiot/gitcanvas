@@ -1,4 +1,5 @@
 import { Modal } from "./Actions";
+import { StashDialog } from "./StashDialog";
 import { WorkDiff } from "./WorkDiff";
 import { workFiles } from "./workModel";
 import { useEffect, useMemo, useState } from "react";
@@ -99,6 +100,7 @@ export function WorkView({
   const [checkedUnstaged, setCheckedUnstaged] = useState<Set<string>>(() => new Set());
   const [checkedStaged, setCheckedStaged] = useState<Set<string>>(() => new Set());
   const [confirmBatchDiscard, setConfirmBatchDiscard] = useState(false);
+  const [stashOpen, setStashOpen] = useState(false);
 
   async function runBatchFiles(
     op: "stage" | "unstage" | "discard",
@@ -523,8 +525,8 @@ export function WorkView({
           </button>
           <button
             disabled={busy || !snapshot?.stashes}
-            title="恢复最近一条储藏"
-            onClick={() => run("stashpop")}
+            title="查看恢复区文件并多选恢复"
+            onClick={() => setStashOpen(true)}
           >
             <ArchiveRestore size={14} />
             恢复{snapshot?.stashes ? ` (${snapshot.stashes})` : ""}
@@ -664,6 +666,15 @@ export function WorkView({
             </button>
           </div>
         </Modal>
+      )}
+      {stashOpen && repo && (
+        <StashDialog
+          repo={repo}
+          close={() => setStashOpen(false)}
+          restored={async () => {
+            await reloadStatus();
+          }}
+        />
       )}
       {ctxMenu && <ContextMenu menu={ctxMenu} close={() => setCtxMenu(null)} />}
     </article>

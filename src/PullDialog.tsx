@@ -18,17 +18,17 @@ import {
 import { parse, type Commit } from "./data";
 import { ReviewPreview } from "./ReviewPreview";
 
-type Strategy = "merge" | "ff" | "rebase";
-type Options = {
+export type PullStrategy = "merge" | "ff" | "rebase";
+export type PullOptions = {
   current: string;
   head: string;
   remotes: string[];
   remote: string;
   branch: string;
-  strategy: Strategy;
+  strategy: PullStrategy;
   restore: string | null;
 };
-type Preview = {
+export type PullPreview = {
   token: number;
   tip: string;
   base: string;
@@ -42,6 +42,17 @@ type Preview = {
   files: ConflictFile[];
   resolved: number;
 };
+export type PullPreloaded = {
+  options: PullOptions;
+  remote: string;
+  branch: string;
+  strategy: PullStrategy;
+  preview: PullPreview;
+  autoEdit?: boolean;
+};
+type Strategy = PullStrategy;
+type Options = PullOptions;
+type Preview = PullPreview;
 const parsePage = (raw: string) =>
   raw.trimEnd().split("\n").filter(Boolean).map(parse);
 const cancel = (token: number) =>
@@ -52,12 +63,14 @@ const recentKey = (repo: string, remote: string) =>
 export function PullDialog({
   repo,
   initial,
+  preloaded,
   close,
   refresh,
   done,
 }: {
   repo: string;
   initial?: { remote: string; name: string; cached?: string };
+  preloaded?: PullPreloaded;
   close: () => void;
   refresh: () => Promise<void>;
   done: (
@@ -207,7 +220,20 @@ export function PullDialog({
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
-    void load(initial?.remote, initial?.name);
+    if (preloaded) {
+      setOptions(preloaded.options);
+      setRemote(preloaded.remote);
+      setBranch(preloaded.branch);
+      setBranches([preloaded.branch]);
+      setStrategy(preloaded.strategy);
+      receive(preloaded.preview);
+      setBusy("");
+      if (preloaded.autoEdit && preloaded.preview.files.length > 0) {
+        setEditing(true);
+      }
+    } else {
+      void load(initial?.remote, initial?.name);
+    }
     return () => {
       ++serial.current;
       if (token.current !== undefined) cancel(token.current);
