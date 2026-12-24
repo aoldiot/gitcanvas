@@ -22,6 +22,7 @@ export type ConflictFile = {
   base: string;
   theirs: string;
   merged: string;
+  choose_side: boolean;
   ours_status: string;
   theirs_status: string;
 };
@@ -136,6 +137,7 @@ export function ConflictMerge({
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState<ConflictFile[]>([]);
+  const [sides, setSides] = useState(new Map<string, "ours" | "theirs">());
   const [results, setResults] = useState<Record<string, string>>({});
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -156,7 +158,7 @@ export function ConflictMerge({
       .then((list) => {
         if (!live) return;
         setFiles(list);
-        const init: Record<string, string> = {};
+        const init: Record<string, string> = Object.create(null);
         for (const f of list) init[f.path] = f.merged;
         setResults(init);
       })
@@ -182,18 +184,16 @@ export function ConflictMerge({
     [draftSegments],
   );
 
-  const resolvedCount = useMemo(
-    () =>
-      files.filter(
-        (f) => countConflicts(results[f.path] ?? f.merged) === 0,
-      ).length,
-    [files, results],
-  );
+  function remaining(file: ConflictFile) {
+    if (file.choose_side) return sides.has(file.path) ? 0 : 1;
+    return countConflicts(results[file.path] ?? file.merged);
+  }
+  const resolvedCount = files.filter(f => !remaining(f)).length;
   const allResolved = files.length > 0 && resolvedCount === files.length;
 
   function openMergeEditor(idx: number) {
     const f = files[idx];
-    if (!f) return;
+    if (!f || f.choose_side) return;
     setSelectedIdx(idx);
     setEditingIdx(idx);
     setDraft(results[f.path] ?? f.merged);
@@ -205,6 +205,7 @@ export function ConflictMerge({
   function acceptSideInList(idx: number, side: "ours" | "theirs") {
     const f = files[idx];
     if (!f) return;
+    if (f.choose_side) setSides(old => new Map(old).set(f.path, side));
     setResults((old) => ({
       ...old,
       [f.path]: side === "ours" ? f.ours : f.theirs,
@@ -236,6 +237,7 @@ export function ConflictMerge({
         request,
         resolutions: files.map((f) => ({
           path: f.path,
+          side: sides.get(f.path),
           content: results[f.path] ?? f.merged,
         })),
       });
@@ -321,9 +323,7 @@ export function ConflictMerge({
                           </div>
                           {items.map(({ file, idx }) => {
                             const { name } = splitPath(file.path);
-                            const rem = countConflicts(
-                              results[file.path] ?? file.merged,
-                            );
+                            const rem = remaining(file);
                             return (
                               <div
                                 key={file.path}
@@ -339,8 +339,8 @@ export function ConflictMerge({
                                   <FileCode2 size={14} />
                                   <b>{name}</b>
                                 </span>
-                                <span>{file.ours_status}</span>
-                                <span>{file.theirs_status}</span>
+                                <span>{sides.get(file.path) === "ours" && "✓ "}{file.ours_status}</span>
+                                <span>{sides.get(file.path) === "theirs" && "✓ "}{file.theirs_status}</span>
                                 <span>
                                   {rem === 0 ? (
                                     <small className="badge ahead">
@@ -360,9 +360,7 @@ export function ConflictMerge({
                       ))
                     : files.map((file, idx) => {
                         const { name, dir } = splitPath(file.path);
-                        const rem = countConflicts(
-                          results[file.path] ?? file.merged,
-                        );
+                        const rem = remaining(file);
                         return (
                           <div
                             key={file.path}
@@ -379,8 +377,8 @@ export function ConflictMerge({
                               <b>{name}</b>
                               {dir && <small className="dirHint">{dir}</small>}
                             </span>
-                            <span>{file.ours_status}</span>
-                            <span>{file.theirs_status}</span>
+                            <span>{sides.get(file.path) === "ours" && "✓ "}{file.ours_status}</span>
+                            <span>{sides.get(file.path) === "theirs" && "✓ "}{file.theirs_status}</span>
                             <span>
                               {rem === 0 ? (
                                 <small className="badge ahead">
@@ -400,6 +398,9 @@ export function ConflictMerge({
               </div>
 
               <div className="ideaSideActions">
+                {files[selectedIdx]?.choose_side && (
+                  <p>二进制、编码或文件类型冲突，请整份选择一侧。选择已删除的一侧将删除文件。</p>
+                )}
                 <button
                   disabled={busy || !files[selectedIdx]}
                   onClick={() => acceptSideInList(selectedIdx, "ours")}
@@ -414,7 +415,7 @@ export function ConflictMerge({
                 </button>
                 <button
                   className="primary"
-                  disabled={busy || !files[selectedIdx]}
+                  disabled={busy || !files[selectedIdx] || files[selectedIdx].choose_side}
                   onClick={() => openMergeEditor(selectedIdx)}
                 >
                   合并 (M)…
@@ -423,7 +424,8 @@ export function ConflictMerge({
                 <button
                   disabled={busy || !files.length}
                   onClick={() => {
-                    const next: Record<string, string> = {};
+                    setSides(new Map(files.filter(f => f.choose_side).map(f => [f.path, "ours"])));
+                    const next: Record<string, string> = Object.create(null);
                     for (const f of files) next[f.path] = f.ours;
                     setResults(next);
                   }}
@@ -433,7 +435,8 @@ export function ConflictMerge({
                 <button
                   disabled={busy || !files.length}
                   onClick={() => {
-                    const next: Record<string, string> = {};
+                    setSides(new Map(files.filter(f => f.choose_side).map(f => [f.path, "theirs"])));
+                    const next: Record<string, string> = Object.create(null);
                     for (const f of files) next[f.path] = f.theirs;
                     setResults(next);
                   }}

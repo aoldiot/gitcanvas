@@ -1,6 +1,10 @@
 use crate::{
     git, git_output,
-    merge::{clean, commit::Action, verify, WRITES},
+    merge::{
+        clean,
+        commit::{virtual_commit, Action},
+        verify, WRITES,
+    },
     run_blocking,
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +16,7 @@ pub struct ConflictFile {
     pub ours: String,
     pub base: String,
     pub theirs: String,
+    pub choose_side: bool,
     pub merged: String,
     pub ours_status: String,
     pub theirs_status: String,
@@ -20,6 +25,7 @@ pub struct ConflictFile {
 #[derive(Deserialize)]
 pub struct FileResolution {
     pub path: String,
+    pub side: Option<String>,
     pub content: String,
 }
 
@@ -34,165 +40,341 @@ pub struct ConflictRequest {
     pub action: Option<Action>,
 }
 
-fn read_blob(p: &str, rev: &str, file: &str) -> String {
-    if rev.is_empty() {
-        return String::new();
+type Stages = [Option<(String, String)>; 3];
+type Conflicts = std::collections::BTreeMap<String, Stages>;
+
+fn stages(bytes: &[u8], preview: bool) -> Result<Conflicts, String> {
+    let mut files = Conflicts::new();
+    let mut rows = bytes.split(|b| *b == 0);
+    if preview {
+        rows.next();
     }
-    git(p, &["show", &format!("{rev}:{file}")]).unwrap_or_default()
+    for row in rows.take_while(|s| !s.is_empty()) {
+        let line = std::str::from_utf8(row).map_err(|_| "冲突路径不是 UTF-8")?;
+        let (info, file) = line.split_once('\t').ok_or("冲突索引无效")?;
+        if file
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git"))
+            || Path::new(file)
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err("不安全的冲突路径".into());
+        }
+        let parts: Vec<_> = info.split_whitespace().collect();
+        let [mode, oid, num] = parts.as_slice() else {
+            return Err("冲突记录无效".into());
+        };
+        if !matches!(*mode, "100644" | "100755") {
+            return Err(format!("{file} 是链接或子模块，请在 Git 中处理"));
+        }
+        let idx = match *num {
+            "1" => 0,
+            "2" => 1,
+            "3" => 2,
+            _ => return Err("冲突阶段无效".into()),
+        };
+        files.entry(file.into()).or_default()[idx] = Some((mode.to_string(), oid.to_string()));
+    }
+    if files.is_empty() {
+        return Err("没有可处理的冲突，请刷新。".into());
+    }
+    Ok(files)
 }
 
-fn three_way_markers(p: &str, ours: &str, base: &str, theirs: &str) -> String {
-    let dir = std::env::temp_dir().join(format!(
-        "gc-merge-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    if fs::create_dir_all(&dir).is_err() {
-        return ours.to_owned();
-    }
-    let f_ours = dir.join("ours");
-    let f_base = dir.join("base");
-    let f_theirs = dir.join("theirs");
-    let _ = fs::write(&f_ours, ours);
-    let _ = fs::write(&f_base, base);
-    let _ = fs::write(&f_theirs, theirs);
-    let out = git_output(
-        p,
-        &[
-            "merge-file",
-            "-p",
-            "-L",
-            "OURS",
-            "-L",
-            "BASE",
-            "-L",
-            "THEIRS",
-            f_ours.to_str().unwrap_or(""),
-            f_base.to_str().unwrap_or(""),
-            f_theirs.to_str().unwrap_or(""),
-        ],
-    );
-    let _ = fs::remove_dir_all(&dir);
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
-        Err(_) => ours.to_owned(),
-    }
-}
-
-fn resolve_revs(r: &ConflictRequest) -> Result<(String, String, String, Vec<String>), String> {
+fn validate(r: &ConflictRequest) -> Result<(), String> {
     let p = &r.path;
     verify(p, &r.source, &r.from)?;
     verify(p, &r.target, &r.to)?;
-    let (ours_rev, base_rev, theirs_rev) = match (r.id.as_deref(), r.action) {
-        (Some(id), Some(Action::Pick)) => {
-            let parent = git(p, &["show", "-s", "--format=%P", id, "--"])?
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_owned();
-            (r.to.clone(), parent, id.to_owned())
+    match (r.id.as_deref(), r.action) {
+        (None, None) => Ok(()),
+        (Some(id), Some(Action::Pick | Action::Revert))
+            if id.len() == r.from.len() && id.bytes().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            git(p, &["merge-base", "--is-ancestor", id, &r.from])?;
+            if r.action == Some(Action::Revert) {
+                git(p, &["merge-base", "--is-ancestor", id, &r.to])?;
+            }
+            Ok(())
         }
-        (Some(id), Some(Action::Revert)) => {
-            let parent = git(p, &["show", "-s", "--format=%P", id, "--"])?
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .to_owned();
-            (r.to.clone(), id.to_owned(), parent)
-        }
-        _ => {
-            let base = git(p, &["merge-base", &r.to, &r.from])
-                .map(|s| s.trim().to_owned())
-                .unwrap_or_default();
-            (r.to.clone(), base, r.from.clone())
-        }
-    };
-
-    // Find conflicted file paths using merge-tree (non-destructive, compatible with Git 2.39)
-    let (mt_ours, mt_theirs) = if base_rev.is_empty() {
-        (ours_rev.clone(), theirs_rev.clone())
-    } else {
-        let mk_virtual = |rev: &str| -> Result<String, String> {
-            let tree = git(p, &["rev-parse", &format!("{rev}^{{tree}}")])?;
-            Ok(git(
-                p,
-                &[
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "user.name=GitCanvas",
-                    "-c",
-                    "user.email=preview@localhost",
-                    "commit-tree",
-                    tree.trim(),
-                    "-p",
-                    &base_rev,
-                    "-m",
-                    "GitCanvas conflict preview",
-                ],
-            )?
-            .trim()
-            .to_owned())
-        };
-        (mk_virtual(&ours_rev)?, mk_virtual(&theirs_rev)?)
-    };
-    let out = git_output(
-        p,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            &mt_ours,
-            &mt_theirs,
-        ],
-    )?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let files: Vec<String> = text
-        .lines()
-        .skip(1)
-        .take_while(|s| !s.is_empty())
-        .map(|s| s.to_owned())
-        .collect();
-    Ok((ours_rev, base_rev, theirs_rev, files))
+        _ => Err("无效的冲突操作或提交".into()),
+    }
 }
 
-fn blob_status(base: &str, side: &str) -> String {
-    if base.is_empty() && !side.is_empty() {
-        "已新增".into()
-    } else if !base.is_empty() && side.is_empty() {
-        "已删除".into()
+fn preview(r: &ConflictRequest) -> Result<Conflicts, String> {
+    validate(r)?;
+    let p = &r.path;
+    let (ours, theirs) = if let Some(id) = r.id.as_deref() {
+        let parents = git(p, &["show", "-s", "--format=%P", id, "--"])?;
+        let parent = match parents.split_whitespace().next() {
+            Some(x) => x.to_owned(),
+            None => {
+                if git(p, &["rev-parse", "--is-shallow-repository"])?.trim() == "true" {
+                    return Err("浅克隆缺少父提交".into());
+                }
+                virtual_commit(p, git(p, &["mktree"])?.trim(), None)?
+            }
+        };
+        let (base, other) = if r.action == Some(Action::Pick) {
+            (parent.as_str(), id)
+        } else {
+            (id, parent.as_str())
+        };
+        let virtual_side = |rev: &str| {
+            virtual_commit(
+                p,
+                git(p, &["rev-parse", &format!("{rev}^{{tree}}")])?.trim(),
+                Some(base),
+            )
+        };
+        (virtual_side(&r.to)?, virtual_side(other)?)
     } else {
-        "已修改".into()
+        (r.to.clone(), r.from.clone())
+    };
+    let out = git_output(p, &["merge-tree", "--write-tree", "-z", &ours, &theirs])?;
+    if out.status.code() != Some(1) {
+        return Err(format!(
+            "未检测到预期冲突，请刷新。{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
     }
+    stages(&out.stdout, true)
+}
+
+fn blob(p: &str, stage: &Option<(String, String)>) -> Result<Vec<u8>, String> {
+    let Some((_, oid)) = stage else {
+        return Ok(vec![]);
+    };
+    let out = git_output(p, &["cat-file", "blob", oid])?;
+    if !out.status.success() {
+        return Err("读取冲突文件失败".into());
+    }
+    Ok(out.stdout)
+}
+
+fn contents(p: &str, file: &str, st: &Stages) -> Result<Option<[String; 3]>, String> {
+    // Respect explicit Git binary attributes even for UTF-8-compatible bytes.
+    let attrs = git(p, &["check-attr", "-z", "diff", "merge", "--", file])?;
+    if attrs
+        .split_terminator('\0')
+        .skip(2)
+        .step_by(3)
+        .any(|v| matches!(v, "unset" | "binary"))
+    {
+        return Ok(None);
+    }
+    let mut text = [String::new(), String::new(), String::new()];
+    for (i, entry) in st.iter().enumerate() {
+        let bytes = blob(p, entry)?;
+        if bytes.contains(&0) {
+            return Ok(None);
+        }
+        let Ok(value) = String::from_utf8(bytes) else {
+            return Ok(None);
+        };
+        text[i] = value;
+    }
+    Ok(Some(text))
+}
+
+fn scratch() -> Result<std::path::PathBuf, String> {
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("gitcanvas-{}-{id}", std::process::id()));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+fn markers(p: &str, base: &str, ours: &str, theirs: &str) -> Result<String, String> {
+    let dir = scratch()?;
+    let result = (|| {
+        for (name, text) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+            fs::write(dir.join(name), text).map_err(|e| e.to_string())?;
+        }
+        let out = git_output(
+            p,
+            &[
+                "merge-file",
+                "-p",
+                "-L",
+                "OURS",
+                "-L",
+                "BASE",
+                "-L",
+                "THEIRS",
+                &dir.join("ours").to_string_lossy(),
+                &dir.join("base").to_string_lossy(),
+                &dir.join("theirs").to_string_lossy(),
+            ],
+        )?;
+        if !matches!(out.status.code(), Some(0..=127)) {
+            return Err(format!(
+                "文本合并失败：{}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        String::from_utf8(out.stdout).map_err(|_| "合并结果编码无效".into())
+    })();
+    fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    result
 }
 
 pub(crate) fn inspect_conflicts(r: &ConflictRequest) -> Result<Vec<ConflictFile>, String> {
-    let p = &r.path;
-    let (ours_rev, base_rev, theirs_rev, files) = resolve_revs(r)?;
-    let mut results = Vec::new();
-    for file in files {
-        let ours = read_blob(p, &ours_rev, &file);
-        let base = read_blob(p, &base_rev, &file);
-        let theirs = read_blob(p, &theirs_rev, &file);
-        let merged = three_way_markers(p, &ours, &base, &theirs);
-        let ours_status = blob_status(&base, &ours);
-        let theirs_status = blob_status(&base, &theirs);
-        results.push(ConflictFile {
-            path: file,
-            ours,
+    let mut files = vec![];
+    for (path, st) in preview(r)? {
+        let data = contents(&r.path, &path, &st)?;
+        let choose_side = data.is_none()
+            || st[1].is_none()
+            || st[2].is_none()
+            || st[1].as_ref().map(|x| &x.0) != st[2].as_ref().map(|x| &x.0);
+        let [base, ours, theirs] = data.unwrap_or_default();
+        let merged = if choose_side {
+            String::new()
+        } else {
+            markers(&r.path, &base, &ours, &theirs)?
+        };
+        let label = |i: usize| {
+            if st[i].is_none() {
+                "已删除"
+            } else if choose_side {
+                "保留整份"
+            } else if st[0].is_none() {
+                "新增"
+            } else {
+                "修改"
+            }
+        };
+        files.push(ConflictFile {
+            path,
             base,
+            ours,
             theirs,
             merged,
-            ours_status,
-            theirs_status,
+            choose_side,
+            ours_status: label(1).into(),
+            theirs_status: label(2).into(),
         });
     }
-    Ok(results)
+    Ok(files)
+}
+
+// Only the disposable detached worktree ever enters a conflicted state.
+fn resolve_in(
+    w: &str,
+    dir: &Path,
+    r: &ConflictRequest,
+    files: &Conflicts,
+    resolutions: &[FileResolution],
+) -> Result<String, String> {
+    let (mut args, msg) = if let Some(id) = r.id.as_deref() {
+        let pick = r.action == Some(Action::Pick);
+        let mut args = vec![if pick { "cherry-pick" } else { "revert" }, "--no-commit"];
+        if git(w, &["show", "-s", "--format=%P", id, "--"])?
+            .split_whitespace()
+            .count()
+            > 1
+        {
+            args.extend(["-m", "1"]);
+        }
+        args.push(id);
+        let msg = if pick {
+            git(w, &["show", "-s", "--format=%B", id, "--"])?
+        } else {
+            format!(
+                "Revert \"{}\"",
+                git(w, &["show", "-s", "--format=%s", id, "--"])?.trim()
+            )
+        };
+        (args, msg)
+    } else {
+        (
+            vec![
+                "merge",
+                "--no-ff",
+                "--no-commit",
+                "--no-squash",
+                "--no-autostash",
+                "--",
+                r.from.as_str(),
+            ],
+            format!("Merge branch '{}' into {}", r.source, r.target),
+        )
+    };
+    args.splice(0..0, ["-c", "rerere.enabled=false"]);
+    let out = git_output(w, &args)?;
+    if out.status.code() != Some(1) {
+        return Err(format!(
+            "Git 未进入预期冲突状态：{}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let index = git_output(w, &["ls-files", "-u", "-z"])?;
+    if !index.status.success() || stages(&index.stdout, false)? != *files {
+        return Err("实际冲突与预览不一致，请刷新".into());
+    }
+    if r.id.is_none() && git(w, &["rev-parse", "MERGE_HEAD"])?.trim() != r.from {
+        return Err("合并来源已变化".into());
+    }
+    for res in resolutions {
+        let st = &files[&res.path];
+        let entry = match res.side.as_deref() {
+            Some("ours") => st[1].clone(),
+            Some("theirs") => st[2].clone(),
+            None => {
+                if st[1].is_none()
+                    || st[2].is_none()
+                    || st[1].as_ref().map(|x| &x.0) != st[2].as_ref().map(|x| &x.0)
+                    || contents(w, &res.path, st)?.is_none()
+                    || res.content.contains('\0')
+                    || res.content.lines().any(|l| l.starts_with("<<<<<<<"))
+                {
+                    return Err("请完整选择一侧或解决剩余冲突".into());
+                }
+                // Never construct a filesystem write path from the renderer request.
+                let tmp = dir.join("resolved");
+                fs::write(&tmp, &res.content).map_err(|e| e.to_string())?;
+                let oid = git(
+                    w,
+                    &[
+                        "hash-object",
+                        "-w",
+                        "--no-filters",
+                        "--",
+                        &tmp.to_string_lossy(),
+                    ],
+                )?;
+                Some((st[1].as_ref().unwrap().0.clone(), oid.trim().into()))
+            }
+            _ => return Err("无效的冲突选择".into()),
+        };
+        let f = res.path.as_str();
+        if let Some((mode, id)) = entry {
+            git(w, &["update-index", "--add", "--cacheinfo", &mode, &id, f])?;
+            git(w, &["checkout-index", "--force", "--", f])?;
+        } else {
+            git(w, &["--literal-pathspecs", "rm", "-f", "--", f])?;
+        }
+    }
+    let tree = git(w, &["write-tree"])?;
+    git(w, &["commit", "-m", msg.trim()])?;
+    let parents = git(w, &["show", "-s", "--format=%P", "HEAD"])?;
+    let expected = if r.id.is_some() {
+        r.to.clone()
+    } else {
+        format!("{} {}", r.to, r.from)
+    };
+    if parents.trim() != expected || git(w, &["rev-parse", "HEAD^{tree}"])? != tree {
+        return Err("提交结果与确认的内容不一致，未更新目标分支".into());
+    }
+    Ok(git(w, &["rev-parse", "HEAD"])?.trim().into())
 }
 
 pub(crate) fn apply_resolutions(
@@ -201,10 +383,40 @@ pub(crate) fn apply_resolutions(
 ) -> Result<(), String> {
     let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
     let p = &r.path;
-    verify(p, &r.source, &r.from)?;
-    verify(p, &r.target, &r.to)?;
-    let (current, _) = clean(p)?;
-    if current != r.target {
+    let initial = clean(p)?;
+    let files = preview(r)?;
+    let paths: std::collections::BTreeSet<_> = resolutions.iter().map(|v| &v.path).collect();
+    if paths.len() != resolutions.len() || !paths.into_iter().eq(files.keys()) {
+        return Err("冲突文件重复、缺失或不在清单中".into());
+    }
+    let dir = scratch()?;
+    let work = dir.join("work");
+    let w = work.to_str().ok_or("临时路径编码无效")?;
+    if let Err(e) = git(
+        p,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "worktree",
+            "add",
+            "--detach",
+            w,
+            &r.to,
+        ],
+    ) {
+        let _ = fs::remove_dir(&dir);
+        return Err(format!("创建临时工作树失败：{e}，请检查 {}", dir.display()));
+    }
+    let result = resolve_in(w, &dir, r, &files, resolutions);
+    git(p, &["worktree", "remove", "--force", w])
+        .map_err(|e| format!("临时工作树清理失败，请检查 {w}：{e}"))?;
+    fs::remove_dir_all(&dir).map_err(|e| format!("临时目录清理失败：{e}"))?;
+    let id = result.map_err(|e| format!("临时工作树已清理，未更新目标分支。{e}"))?;
+    validate(r)?;
+    if clean(p)? != initial {
+        return Err("当前分支已变化，请刷新".into());
+    }
+    if initial.0 != r.target {
         git(
             p,
             &[
@@ -216,89 +428,24 @@ pub(crate) fn apply_resolutions(
             ],
         )?;
     }
-
-    let root = git(p, &["rev-parse", "--show-toplevel"])?;
-    let root_path = Path::new(root.trim_end_matches(['\r', '\n']));
-
-    let (abort_cmd, commit_msg) = match (r.id.as_deref(), r.action) {
-        (Some(id), Some(Action::Pick)) => {
-            let mut args = vec!["cherry-pick", "--no-commit"];
-            if git(p, &["show", "-s", "--format=%P", id, "--"])?
-                .split_whitespace()
-                .count()
-                > 1
-            {
-                args.extend(["-m", "1"]);
-            }
-            args.push(id);
-            let _ = git_output(p, &args)?;
-            let orig_msg = git(p, &["show", "-s", "--format=%B", id, "--"])
-                .unwrap_or_else(|_| format!("Cherry-pick {id}"));
-            ("cherry-pick", orig_msg.trim().to_owned())
-        }
-        (Some(id), Some(Action::Revert)) => {
-            let mut args = vec!["revert", "--no-commit"];
-            if git(p, &["show", "-s", "--format=%P", id, "--"])?
-                .split_whitespace()
-                .count()
-                > 1
-            {
-                args.extend(["-m", "1"]);
-            }
-            args.push(id);
-            let _ = git_output(p, &args)?;
-            let title = git(p, &["show", "-s", "--format=%s", id, "--"])
-                .unwrap_or_else(|_| id.to_owned());
-            ("revert", format!("Revert \"{}\"", title.trim()))
-        }
-        _ => {
-            let _ = git_output(
-                p,
-                &[
-                    "merge",
-                    "--no-ff",
-                    "--no-commit",
-                    "--no-autostash",
-                    "--",
-                    &r.from,
-                ],
-            )?;
-            (
-                "merge",
-                format!("Merge branch '{}' into {}", r.source, r.target),
-            )
-        }
-    };
-
-    for res in resolutions {
-        let target_file = root_path.join(&res.path);
-        if let Some(parent) = target_file.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Err(e) = fs::write(&target_file, &res.content) {
-            let _ = git_output(p, &[abort_cmd, "--abort"]);
-            return Err(format!("写入解决后的文件 {} 失败：{e}", res.path));
-        }
-        if let Err(e) = git(p, &["--literal-pathspecs", "add", "--", &res.path]) {
-            let _ = git_output(p, &[abort_cmd, "--abort"]);
-            return Err(format!("暂存 {} 失败：{e}", res.path));
-        }
+    if clean(p)? != (r.target.clone(), r.to.clone()) {
+        return Err("目标分支已变化，请刷新".into());
     }
-
-    let remaining = git(p, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
-    if !remaining.trim().is_empty() {
-        let _ = git_output(p, &[abort_cmd, "--abort"]);
-        return Err(format!(
-            "仍有未解决的冲突文件：\n{}",
-            remaining.trim()
-        ));
+    git(
+        p,
+        &[
+            "merge",
+            "--ff-only",
+            "--no-autostash",
+            "--no-overwrite-ignore",
+            "--no-squash",
+            "--",
+            &id,
+        ],
+    )?;
+    if clean(p)? != (r.target.clone(), id) {
+        return Err("已执行更新，请检查目标分支和工作区状态。".into());
     }
-
-    if let Err(e) = git(p, &["commit", "-m", &commit_msg]) {
-        let _ = git_output(p, &[abort_cmd, "--abort"]);
-        return Err(format!("提交合并结果失败：{e}"));
-    }
-
     Ok(())
 }
 

@@ -35,7 +35,7 @@ export type Change = {
 };
 type Plan = { current: string; kind: string; files: string };
 
-function Modal({
+export function Modal({
   children,
   title,
   close,

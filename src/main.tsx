@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { Merge, type Pair } from "./Merge";
 import {
+  Modal,
   BranchDialog,
   ChangeDialog,
   Projects,
@@ -76,7 +77,13 @@ function restoreBase(repo: string, rows: Branch[]) {
   if (saved && rows.some((r) => r.name === saved)) return saved;
   return defaultBase(rows);
 }
+type PushTarget = {endpoint:string; remote:string; branch:string; destination:string; head:string; track:boolean};
 function App() {
+  const [pushChoices, setPushChoices] = useState<PushTarget[]>([]);
+  const generation = useRef(0);
+  const workRequest = useRef(0);
+  const remoteRequest = useRef(0);
+  const activeRepo = useRef("");
   const [recent, remember] = useState<string[]>(() =>
     JSON.parse(localStorage.getItem("recent") ?? "[]"),
   );
@@ -144,7 +151,11 @@ function App() {
     success = false,
     message?: string,
   ) {
+    // Ignore a late refresh callback from an operation on a previous repository.
+    if (repo && p === repo && activeRepo.current !== repo) return;
+    const ticket = ++generation.current;
     if (!p) {
+      activeRepo.current = "";
       path("");
       list([]);
       setLogs({});
@@ -159,6 +170,7 @@ function App() {
     setBusyText(sameRepo ? "正在同步分支与画布…" : "正在加载仓库…");
     try {
       const data = await invoke<string>("branches", { path: p });
+      if (ticket !== generation.current) return;
       if (!data) throw Error("此仓库暂无本地分支，请选择已有提交的仓库。");
       const result = data
         .trimEnd()
@@ -167,7 +179,7 @@ function App() {
           const [name, head, ...rest] = line.split("\0");
           return { name, head: head === "*", ...parse(rest.join("\0")) };
         });
-      remember((old) => [p, ...old.filter((v) => v !== p)].slice(0, 12));
+
       const visible = restore(p, result);
       const index = result.findIndex((row) => row.name === target);
       if (index >= 0 && !visible.includes(index)) visible.push(index);
@@ -188,6 +200,16 @@ function App() {
         }),
       );
 
+      if (ticket !== generation.current) return;
+      activeRepo.current = p;
+      ++workRequest.current;
+      ++remoteRequest.current;
+      setPushChoices([]);
+      setRemoteInfo(null);
+      setWorkSnap(undefined);
+      setCompare({});
+      setDiff(null);
+      remember((old) => [p, ...old.filter((v) => v !== p)].slice(0, 12));
       path(p);
       list(result);
       setLogs(freshLogs);
@@ -208,31 +230,42 @@ function App() {
             : "已刷新本地分支",
       );
     } catch (e) {
+      if (ticket !== generation.current) return;
       say((success || message ? "操作成功，但刷新失败。" : "") + String(e));
     } finally {
-      B(false);
-      setBusyText("");
+      if (ticket === generation.current) {
+        B(false);
+        setBusyText("");
+      }
     }
   }
   async function reloadWork(p = repo) {
+    if (activeRepo.current !== p) return;
+    const id = ++workRequest.current;
     if (!p) {
       setWorkSnap(undefined);
       return;
     }
     try {
-      setWorkSnap(await invoke<WorkSnapshot>("work_status", { path: p }));
+      const data = await invoke<WorkSnapshot>("work_status", { path: p });
+      if (id === workRequest.current) setWorkSnap(data);
     } catch {
+      if (id !== workRequest.current) return;
       setWorkSnap(undefined);
     }
   }
   async function reloadRemote(p = repo) {
+    if (activeRepo.current !== p) return;
+    const id = ++remoteRequest.current;
     if (!p) {
       setRemoteInfo(null);
       return;
     }
     try {
-      setRemoteInfo(await invoke<RemoteInfo>("remote_info", { path: p }));
+      const data = await invoke<RemoteInfo>("remote_info", { path: p });
+      if (id === remoteRequest.current) setRemoteInfo(data);
     } catch {
+      if (id !== remoteRequest.current) return;
       setRemoteInfo(null);
     }
   }
@@ -240,7 +273,8 @@ function App() {
     void reloadWork(repo);
     void reloadRemote(repo);
   }, [repo, rows]);
-  async function quickRemote(op: "fetch" | "pull" | "push") {
+  async function quickRemote(op: "fetch" | "pull" | "push", choice?: PushTarget) {
+    if (activeRepo.current !== repo) return;
     if (!repo || busy) {
       if (!repo) say("示例仓库不支持远程同步，请先打开本地仓库");
       return;
@@ -254,7 +288,20 @@ function App() {
           : "正在推送到远程仓库…",
     );
     try {
-      const msg = await invoke<string>("remote_action", {
+      let target = choice;
+      if (op === "push" && !target) {
+        const options = await invoke<PushTarget[]>("push_targets", {path: repo});
+        if (activeRepo.current !== repo) return;
+        if (!options.length || options[0].branch !== rows.find(r=>r.head)?.name) {
+          throw Error("当前分支已变化，请刷新后重试");
+        }
+        if (options.length > 1 || options[0].destination !== options[0].branch || options[0].track) {
+          setPushChoices(options);
+          return;
+        }
+        target = options[0];
+      }
+      const msg = target ? await invoke<string>("push_branch", {path:repo,target}) : await invoke<string>("remote_action", {
         path: repo,
         op,
         remote: remoteInfo?.remotes[0]?.name ?? "origin",
@@ -1367,6 +1414,19 @@ function App() {
         <em />
         GitCanvas
       </div>
+      {pushChoices.length > 0 && (
+        <Modal title="确认推送目标" busy={busy} close={() => setPushChoices([])}>
+          <p>本地分支 {pushChoices[0].branch} · {pushChoices[0].head.slice(0,8)}</p>
+          {pushChoices.map(target => (
+            <button key={target.remote} disabled={busy} onClick={() => {
+              setPushChoices([]);
+              void quickRemote("push", target);
+            }}>
+              推送到 {target.remote}/{target.destination}{target.track ? " 并设置上游" : ""}
+            </button>
+          ))}
+        </Modal>
+      )}
       {remoteEdit && (
         <RemoteDialog
           repo={repo}

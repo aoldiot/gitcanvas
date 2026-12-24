@@ -148,6 +148,7 @@ export function WorkView({
   const [message, setMessage] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [diffMode, setDiffMode] = useState<"split" | "unified">("split");
+  const [preview, setPreview] = useState<{snapshot: typeof snapshot; path: string; fingerprint: string} | null>(null);
   const [diffText, setDiffText] = useState("");
   const [diffLoading, setDiffLoading] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
@@ -177,20 +178,26 @@ export function WorkView({
   const selectedItem = items.find((it) => it.path === selectedPath) ?? null;
 
   useEffect(() => {
+    setPreview(null);
+    setConfirmDiscard(null);
+    setDiffText("");
     if (!repo || !selectedItem) {
-      setDiffText("");
+      setDiffLoading(false);
       return;
     }
     let live = true;
     setDiffLoading(true);
-    invoke<string>("file_diff", {
+    invoke<{text: string; fingerprint: string | null}>("file_diff", {
       path: repo,
       file: selectedItem.path,
       staged: selectedItem.staged && !selectedItem.unstaged,
       untracked: selectedItem.untracked,
     })
-      .then((text) => {
-        if (live) setDiffText(text);
+      .then(({text, fingerprint}) => {
+        if (!live) return;
+        setDiffText(text);
+        if (fingerprint) setPreview({snapshot, path: selectedItem.path, fingerprint});
+        else setDiffText(text + "\n无法核验文件内容，已禁用放弃操作。");
       })
       .catch((e) => {
         if (live) setDiffText("读取差异失败：" + String(e));
@@ -207,7 +214,7 @@ export function WorkView({
     selectedItem?.staged,
     selectedItem?.unstaged,
     selectedItem?.untracked,
-    snapshot?.tree,
+    snapshot,
   ]);
 
   const sideRows = useMemo(() => parseSideBySide(diffText), [diffText]);
@@ -230,7 +237,10 @@ export function WorkView({
     setError("");
     setConfirmDiscard(null);
     try {
-      await invoke("edit_work", { path: repo, expected: snapshot, op, value });
+      if (op === "discard" && (preview?.snapshot !== snapshot || preview.path !== value)) {
+        throw Error("请重新预览文件后再确认");
+      }
+      await invoke("edit_work", { path: repo, expected: snapshot, op, value, fingerprint: preview?.fingerprint });
       if (op === "commit") {
         setMessage("");
         setSelectedPath(null);
@@ -369,7 +379,7 @@ export function WorkView({
                     <div className="discardConfirm">
                       <button
                         className="danger"
-                        disabled={busy}
+                        disabled={busy || preview?.path !== item.path || preview.snapshot !== snapshot}
                         onClick={() => run("discard", item.path)}
                       >
                         确认放弃

@@ -253,7 +253,15 @@ fn worktree_diff_discard_and_stash() {
     assert!(s2.files.contains("A  new.txt"));
     update(&r.0, &s2, Op::UnstageAll, "").unwrap();
     let s3 = inspect(&r.0).unwrap();
-    update(&r.0, &s3, Op::Discard, "new.txt").unwrap();
+    let token = crate::work::fingerprint(&r.0, "new.txt").unwrap();
+    fs::write(Path::new(&r.0).join("new.txt"), "other").unwrap();
+    assert!(crate::work::update_checked(&r.0, &s3, Op::Discard, "new.txt", Some(&token)).is_err());
+    assert_eq!(
+        fs::read_to_string(Path::new(&r.0).join("new.txt")).unwrap(),
+        "other"
+    );
+    let token = crate::work::fingerprint(&r.0, "new.txt").unwrap();
+    crate::work::update_checked(&r.0, &s3, Op::Discard, "new.txt", Some(&token)).unwrap();
     assert!(!Path::new(&r.0).join("new.txt").exists());
     let s4 = inspect(&r.0).unwrap();
     update(&r.0, &s4, Op::Stash, "wip").unwrap();
@@ -281,8 +289,11 @@ fn remote_push_fetch_checkout_and_delete() {
     fs::create_dir(&bare.0).unwrap();
     git(&bare.0, &["init", "--bare", "-q"]).unwrap();
     r.run(&["remote", "add", "origin", &bare.0]);
-    run_remote(&r.0, RemoteOp::Push, "origin", "main", "").unwrap();
-    run_remote(&r.0, RemoteOp::Push, "origin", "feat/test", "").unwrap();
+    for name in ["main", "feat/test"] {
+        r.run(&["checkout", "-q", name]);
+        let options = crate::remote::targets(&r.0).unwrap();
+        crate::remote::push(&r.0, &options[0]).unwrap();
+    }
     run_remote(&r.0, RemoteOp::Fetch, "origin", "", "").unwrap();
     let info = inspect_remotes(&r.0).unwrap();
     assert_eq!(info.remotes.len(), 1);
@@ -321,6 +332,7 @@ fn conflict_three_way_inspect_and_resolve() {
         &req,
         &[FileResolution {
             path: "base".into(),
+            side: None,
             content: "main-side\nnew\n".into(),
         }],
     )
@@ -341,4 +353,193 @@ fn batch_pick_multiple_commits_in_order() {
     assert_eq!(r.run(&["symbolic-ref", "--short", "HEAD"]), "main");
     assert_eq!(r.run(&["show", "HEAD:a.txt"]), "one");
     assert_eq!(r.run(&["show", "HEAD:b.txt"]), "two");
+}
+
+#[test]
+fn discard_requires_the_previewed_bytes() {
+    use crate::work::{fingerprint, inspect, update_checked, Op};
+    let r = Repo::new();
+    let file = Path::new(&r.0).join("base");
+    fs::write(&file, "edit1").unwrap();
+    let snapshot = inspect(&r.0).unwrap();
+    let token = fingerprint(&r.0, "base").unwrap();
+    fs::write(&file, "edit2").unwrap();
+    assert_eq!(snapshot, inspect(&r.0).unwrap());
+    for stale in [None, Some(token.as_str())] {
+        assert!(update_checked(&r.0, &snapshot, Op::Discard, "base", stale).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"edit2");
+    }
+    let fresh = fingerprint(&r.0, "base").unwrap();
+    update_checked(&r.0, &snapshot, Op::Discard, "base", Some(&fresh)).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+}
+
+#[test]
+fn push_respects_configuration_and_preserves_upstream() {
+    use crate::remote::{push, targets};
+    let r = Repo::new();
+    for name in ["backup", "origin"] {
+        let dir = Path::new(&r.0).join(".git").join(name);
+        r.run(&["init", "--bare", "-q", dir.to_str().unwrap()]);
+        r.run(&["remote", "add", name, dir.to_str().unwrap()]);
+    }
+    let options = targets(&r.0).unwrap();
+    assert_eq!(options.len(), 2);
+    push(&r.0, &options[1]).unwrap();
+    assert_eq!(
+        r.run(&["rev-parse", "--abbrev-ref", "@{u}"]),
+        "origin/feat/test"
+    );
+    let old = targets(&r.0).unwrap();
+    assert_eq!(old.len(), 1);
+    let backup = r.run(&["remote", "get-url", "backup"]);
+    r.run(&["remote", "set-url", "--push", "origin", &backup]);
+    assert!(push(&r.0, &old[0]).is_err());
+    r.run(&["config", "--unset", "remote.origin.pushurl"]);
+    r.run(&["config", "remote.pushDefault", "backup"]);
+    assert!(push(&r.0, &old[0]).is_err());
+    push(&r.0, &targets(&r.0).unwrap()[0]).unwrap();
+    assert_eq!(
+        r.run(&["rev-parse", "backup/feat/test"]),
+        r.run(&["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        r.run(&["rev-parse", "--abbrev-ref", "@{u}"]),
+        "origin/feat/test"
+    );
+    r.run(&["config", "branch.feat/test.pushRemote", "origin"]);
+    r.commit("other", "next");
+    push(&r.0, &targets(&r.0).unwrap()[0]).unwrap();
+    assert_ne!(
+        r.run(&["rev-parse", "backup/feat/test"]),
+        r.run(&["rev-parse", "origin/feat/test"])
+    );
+}
+
+use crate::conflict::{apply_resolutions, inspect_conflicts, ConflictRequest, FileResolution};
+
+fn conflicted(r: &Repo) -> ConflictRequest {
+    r.run(&["checkout", "-q", "main"]);
+    r.commit("base", "ours");
+    let q = r.request();
+    ConflictRequest {
+        path: q.path,
+        source: q.source,
+        target: q.target,
+        from: q.from,
+        to: q.to,
+        id: None,
+        action: None,
+    }
+}
+
+fn resolution(path: &str) -> FileResolution {
+    FileResolution {
+        path: path.into(),
+        side: None,
+        content: "approved".into(),
+    }
+}
+
+#[test]
+fn exact_conflict_set_and_merge_parents() {
+    let r = Repo::new();
+    let req = conflicted(&r);
+    for bad in [
+        vec![],
+        vec![resolution("base"), resolution("base")],
+        vec![resolution("not-conflicted")],
+        vec![resolution("../outside")],
+    ] {
+        assert!(apply_resolutions(&req, &bad).is_err());
+        assert_eq!(r.run(&["rev-parse", "HEAD"]), req.to);
+        clean(&r.0).unwrap();
+    }
+    apply_resolutions(&req, &[resolution("base")]).unwrap();
+    assert_eq!(
+        r.run(&["show", "-s", "--format=%P"]),
+        format!("{} {}", req.to, req.from)
+    );
+    assert_eq!(r.run(&["show", "HEAD:base"]), "approved");
+}
+
+#[test]
+fn binary_and_non_utf8_require_explicit_side() {
+    for bytes in [b"a\0b".as_slice(), b"a\xffb"] {
+        let r = Repo::new();
+        fs::write(Path::new(&r.0).join("base"), bytes).unwrap();
+        r.run(&["commit", "-qam", "binary"]);
+        let req = conflicted(&r);
+        assert!(inspect_conflicts(&req).unwrap()[0].choose_side);
+        assert!(apply_resolutions(&req, &[resolution("base")]).is_err());
+        assert_eq!(r.run(&["show", "HEAD:base"]), "ours");
+        let mut res = resolution("base");
+        res.side = Some("theirs".into());
+        apply_resolutions(&req, &[res]).unwrap();
+        assert_eq!(fs::read(Path::new(&r.0).join("base")).unwrap(), bytes);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_pick_hook_leaves_original_worktree_clean() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repo::new();
+    let mut req = conflicted(&r);
+    req.action = Some(Action::Pick);
+    req.id = Some(req.from.clone());
+    r.run(&["checkout", "-q", "feat/test"]);
+    let hooks = Path::new(&r.0).join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    fs::write(&hook, "#!/bin/sh\necho test-reject >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    r.run(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
+    assert!(apply_resolutions(&req, &[resolution("base")])
+        .unwrap_err()
+        .contains("test-reject"));
+    assert_eq!(clean(&r.0).unwrap(), (req.source.clone(), req.from.clone()));
+    assert_eq!(r.run(&["rev-parse", "main"]), req.to);
+    assert_eq!(r.run(&["worktree", "list"]).lines().count(), 1);
+    r.run(&["config", "core.hooksPath", "/dev/null"]);
+    apply_resolutions(&req, &[resolution("base")]).unwrap();
+    assert_eq!(r.run(&["show", "HEAD:base"]), "approved");
+}
+
+#[test]
+fn conflict_revert_keeps_an_intentionally_empty_file() {
+    let r = Repo::new();
+    let id = r.run(&["rev-parse", "HEAD"]);
+    r.commit("base", "later");
+    let head = r.run(&["rev-parse", "HEAD"]);
+    let req = ConflictRequest {
+        path: r.0.clone(),
+        source: "feat/test".into(),
+        target: "feat/test".into(),
+        from: head.clone(),
+        to: head.clone(),
+        id: Some(id),
+        action: Some(Action::Revert),
+    };
+    let files = inspect_conflicts(&req).unwrap();
+    assert!(!files[0].choose_side);
+    assert_eq!(files[0].theirs, "old");
+    let mut res = resolution("base");
+    res.content.clear();
+    apply_resolutions(&req, &[res]).unwrap();
+    assert_eq!(r.run(&["rev-parse", "HEAD^"]), head);
+    assert_eq!(r.run(&["cat-file", "-s", "HEAD:base"]), "0");
+    assert!(Path::new(&r.0).join("base").is_file());
+}
+
+#[test]
+fn conflict_rejects_invalid_commit_before_checkout() {
+    let r = Repo::new();
+    let mut req = conflicted(&r);
+    req.id = Some("invalid".into());
+    req.action = Some(Action::Pick);
+    assert!(inspect_conflicts(&req).is_err());
+    assert!(apply_resolutions(&req, &[resolution("base")]).is_err());
+    assert_eq!(clean(&r.0).unwrap(), (req.target, req.to));
+    assert_eq!(r.run(&["worktree", "list"]).lines().count(), 1);
 }

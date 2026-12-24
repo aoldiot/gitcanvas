@@ -152,6 +152,8 @@ fn main() {
             conflict::conflict_files,
             conflict::resolve_and_apply,
             branches::edit_branch,
+            remote::push_targets,
+            remote::push_branch,
             remote::remote_info,
             remote::remote_action,
             work::work_status,

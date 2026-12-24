@@ -71,7 +71,13 @@ pub(crate) fn diff_file(
         }
         return Ok(out);
     }
-    let mut args = vec!["-c", "core.quotePath=false", "diff", "--no-ext-diff"];
+    let mut args = vec![
+        "--literal-pathspecs",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-ext-diff",
+    ];
     if staged {
         args.push("--cached");
     }
@@ -89,14 +95,65 @@ pub async fn work_status(path: String) -> Result<Index, String> {
     run_blocking(move || inspect(&path)).await
 }
 
+#[derive(Serialize)]
+pub struct Preview {
+    text: String,
+    fingerprint: Option<String>,
+}
+
+pub(crate) fn fingerprint(p: &str, file: &str) -> Result<String, String> {
+    let target = Path::new(p).join(file);
+    match fs::symlink_metadata(target) {
+        Ok(m) if m.is_file() => git(p, &["hash-object", "--no-filters", "--", file]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("missing".into()),
+        _ => Err("只能放弃普通文件的修改，请在 Git 中处理目录或链接。".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn file_diff(
     path: String,
     file: String,
     staged: bool,
     untracked: bool,
-) -> Result<String, String> {
-    run_blocking(move || diff_file(&path, &file, staged, untracked)).await
+) -> Result<Preview, String> {
+    run_blocking(move || {
+        let root = git(&path, &["rev-parse", "--show-toplevel"])?;
+        let p = root.trim_end_matches(['\r', '\n']);
+        let status = git(
+            p,
+            &[
+                "--literal-pathspecs",
+                "status",
+                "--porcelain=v1",
+                "--no-renames",
+                "-uall",
+                "-z",
+                "--",
+                &file,
+            ],
+        )?;
+        let entry = status
+            .split_terminator('\0')
+            .find(|s| s.get(3..) == Some(&file))
+            .ok_or("文件状态已变化，请刷新")?;
+        if entry.starts_with("??") != untracked {
+            return Err("文件状态已变化，请刷新".into());
+        }
+        let before = fingerprint(p, &file).ok();
+        if untracked && before.is_none() {
+            return Err("不支持预览未跟踪目录或链接".into());
+        }
+        let text = diff_file(p, &file, staged, untracked)?;
+        if before != fingerprint(p, &file).ok() {
+            return Err("文件已变化，请刷新预览".into());
+        }
+        Ok(Preview {
+            text,
+            fingerprint: before,
+        })
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -111,7 +168,17 @@ pub enum Op {
     Stash,
     StashPop,
 }
+#[cfg(test)]
 pub(crate) fn update(path: &str, expected: &Index, op: Op, value: &str) -> Result<(), String> {
+    update_checked(path, expected, op, value, None)
+}
+pub(crate) fn update_checked(
+    path: &str,
+    expected: &Index,
+    op: Op,
+    value: &str,
+    token: Option<&str>,
+) -> Result<(), String> {
     let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
     let root = git(path, &["rev-parse", "--show-toplevel"])?;
     let p = root.trim_end_matches(['\r', '\n']);
@@ -159,15 +226,12 @@ pub(crate) fn update(path: &str, expected: &Index, op: Op, value: &str) -> Resul
                     )?;
                 }
                 Op::Discard => {
+                    if token != Some(fingerprint(p, value)?.as_str()) {
+                        return Err("文件内容已变化，请刷新并重新确认放弃。".into());
+                    }
                     if entry.starts_with("??") {
-                        let target = Path::new(p).join(value);
-                        if target.is_dir() {
-                            fs::remove_dir_all(&target)
-                                .map_err(|e| format!("无法删除目录：{e}"))?;
-                        } else {
-                            fs::remove_file(&target)
-                                .map_err(|e| format!("无法删除文件：{e}"))?;
-                        }
+                        fs::remove_file(Path::new(p).join(value))
+                            .map_err(|e| format!("无法删除文件：{e}"))?;
                     } else {
                         git(p, &["--literal-pathspecs", "checkout", "--", value])?;
                     }
@@ -179,6 +243,12 @@ pub(crate) fn update(path: &str, expected: &Index, op: Op, value: &str) -> Resul
     Ok(())
 }
 #[tauri::command]
-pub async fn edit_work(path: String, expected: Index, op: Op, value: String) -> Result<(), String> {
-    run_blocking(move || update(&path, &expected, op, &value)).await
+pub async fn edit_work(
+    path: String,
+    expected: Index,
+    op: Op,
+    value: String,
+    fingerprint: Option<String>,
+) -> Result<(), String> {
+    run_blocking(move || update_checked(&path, &expected, op, &value, fingerprint.as_deref())).await
 }

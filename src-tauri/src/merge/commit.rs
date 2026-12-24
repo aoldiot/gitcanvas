@@ -16,7 +16,7 @@ fn tree(p: &str, id: &str) -> Result<String, String> {
 
 // Give both sides the exact same base for a three-way patch preview on Git 2.39.
 // No refs, index or working files are changed by these temporary objects.
-fn virtual_commit(p: &str, tree: &str, parent: Option<&str>) -> Result<String, String> {
+pub(crate) fn virtual_commit(p: &str, tree: &str, parent: Option<&str>) -> Result<String, String> {
     let mut args = vec![
         "-c",
         "commit.gpgsign=false",

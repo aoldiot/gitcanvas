@@ -39,7 +39,6 @@ pub struct RemoteInfo {
 pub enum RemoteOp {
     Fetch,
     Pull,
-    Push,
     Checkout,
     Delete,
 }
@@ -135,6 +134,136 @@ fn check_name(s: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn config(p: &str, key: &str) -> Result<Option<String>, String> {
+    let out = crate::git_output(p, &["config", "--get", key])?;
+    match out.status.code() {
+        Some(1) => Ok(None),
+        Some(0) => Ok(Some(
+            String::from_utf8(out.stdout)
+                .map_err(|_| "配置编码无效")?
+                .trim_end()
+                .into(),
+        )),
+        _ => Err(format!("无法读取配置 {key}")),
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub(crate) struct PushTarget {
+    remote: String,
+    branch: String,
+    destination: String,
+    head: String,
+    track: bool,
+    endpoint: String,
+}
+
+pub(crate) fn targets(p: &str) -> Result<Vec<PushTarget>, String> {
+    let (branch, head) = crate::merge::ready(p)?;
+    let upstream = config(p, &format!("branch.{branch}.remote"))?;
+    let merge = config(p, &format!("branch.{branch}.merge"))?;
+    let preferred = config(p, &format!("branch.{branch}.pushRemote"))?
+        .or(config(p, "remote.pushDefault")?)
+        .or(upstream.clone());
+    let mode = config(p, "push.default")?
+        .unwrap_or_else(|| "simple".into())
+        .to_ascii_lowercase();
+    if !matches!(
+        mode.as_str(),
+        "upstream" | "tracking" | "simple" | "current"
+    ) {
+        return Err(format!("push.default={mode}，请在终端明确指定推送范围。"));
+    }
+    let mut choices = Vec::new();
+    for remote in git(p, &["remote"])?.lines() {
+        if preferred.as_deref().is_some_and(|name| name != remote) {
+            continue;
+        }
+        check_name(remote, "远程名")?;
+        let same = upstream.as_deref() == Some(remote);
+        let destination = if same && mode != "current" {
+            match merge.as_deref() {
+                Some(reference) => reference
+                    .strip_prefix("refs/heads/")
+                    .ok_or("上游不是普通分支")?,
+                None => &branch,
+            }
+        } else {
+            &branch
+        };
+        if (mode == "upstream" || mode == "tracking") && !same && upstream.is_some() {
+            return Err("推送配置与上游不一致，请检查 Git 配置".into());
+        }
+        // Bind confirmation to the resolved push address without returning credentials.
+        use std::hash::{Hash, Hasher};
+        let mut digest = std::collections::hash_map::DefaultHasher::new();
+        git(p, &["remote", "get-url", "--push", "--all", remote])?.hash(&mut digest);
+        choices.push(PushTarget {
+            endpoint: format!("{:x}", digest.finish()),
+            remote: remote.into(),
+            branch: branch.clone(),
+            destination: destination.into(),
+            head: head.clone(),
+            track: merge.is_none() && (same || upstream.is_none()),
+        });
+    }
+    if choices.is_empty() {
+        return Err("未找到配置的推送远程，请先检查仓库设置。".into());
+    }
+    Ok(choices)
+}
+
+#[tauri::command]
+pub async fn push_targets(path: String) -> Result<Vec<PushTarget>, String> {
+    run_blocking(move || targets(&path)).await
+}
+
+pub(crate) fn push(p: &str, target: &PushTarget) -> Result<String, String> {
+    let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
+    if !targets(p)?.contains(target) {
+        return Err("分支或推送配置已变化，请刷新后重试。".into());
+    }
+    let remote = &target.remote;
+    if config(p, &format!("remote.{remote}.push"))?.is_some()
+        || git(
+            p,
+            &[
+                "config",
+                "--bool",
+                "--default",
+                "false",
+                &format!("remote.{remote}.mirror"),
+            ],
+        )?
+        .trim()
+            == "true"
+        || git(p, &["remote", "get-url", "--push", "--all", remote])?
+            .lines()
+            .count()
+            != 1
+    {
+        return Err("存在自定义推送规则、镜像或多个推送地址，请在终端核对后推送。".into());
+    }
+    let dest = format!("refs/heads/{}", target.destination);
+    git(p, &["check-ref-format", &dest])?;
+    let spec = format!("refs/heads/{}:{dest}", target.branch);
+    let mut args = vec!["push"];
+    if target.track {
+        args.push("--set-upstream");
+    }
+    args.extend(["--", remote, &spec]);
+    git_with_timeout(p, &args, REMOTE_TIMEOUT)?;
+    Ok(format!(
+        "已推送 {} 到 {remote}/{}",
+        target.branch, target.destination
+    ))
+}
+
+#[tauri::command]
+pub async fn push_branch(path: String, target: PushTarget) -> Result<String, String> {
+    run_blocking(move || push(&path, &target)).await
+}
+
 pub(crate) fn run_remote(
     p: &str,
     op: RemoteOp,
@@ -158,25 +287,6 @@ pub(crate) fn run_remote(
             let (current, _) = clean(p)?;
             git_with_timeout(p, &["pull", "--no-edit", "--no-autostash"], REMOTE_TIMEOUT)?;
             Ok(format!("已拉取远程更新到 {current}"))
-        }
-        RemoteOp::Push => {
-            let target_remote = if remote.is_empty() { "origin" } else { remote };
-            check_name(target_remote, "远程名")?;
-            let target_branch = if branch.is_empty() {
-                git(p, &["symbolic-ref", "--short", "HEAD"])
-                    .map_err(|_| "当前处于 HEAD 分离状态，请先切换到本地分支")?
-                    .trim()
-                    .to_owned()
-            } else {
-                check_name(branch, "分支名")?;
-                branch.to_owned()
-            };
-            git_with_timeout(
-                p,
-                &["push", "-u", target_remote, &target_branch],
-                REMOTE_TIMEOUT,
-            )?;
-            Ok(format!("已推送 {target_branch} 到 {target_remote}"))
         }
         RemoteOp::Checkout => {
             clean(p)?;
