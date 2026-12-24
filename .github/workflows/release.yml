@@ -1,5 +1,6 @@
 name: Release GitCanvas
 on:
+  workflow_dispatch:
   push:
     tags: ['v*.*.*']
 permissions:
@@ -18,7 +19,12 @@ jobs:
       - name: Check version and install tools
         run: |
           test "$(uname -m)" = arm64
-          node scripts/release.mjs check "$GITHUB_REF_NAME"
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          node scripts/release.mjs check "$tag"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           npm install --global pnpm@11.9.0
           pnpm install --frozen-lockfile
           rustup update stable --no-self-update
@@ -32,9 +38,11 @@ jobs:
         run: |
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
           pnpm tauri build --config src-tauri/release.conf.json
+      - name: Verify signed artifacts
+        run: node scripts/release.mjs manifest "$RELEASE_TAG"
       - name: Publish complete release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node scripts/release.mjs manifest "$GITHUB_REF_NAME"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "GitCanvas $GITHUB_REF_NAME" --notes-file dist/release-notes.md dist/publish/*
