@@ -553,11 +553,11 @@ export function Projects({
         disabled={busy}
         className="repo"
         title={repo || "打开或切换本地仓库"}
-        aria-expanded={visible === "projects"}
+        aria-expanded={visible === "projects" || visible === "search"}
         onClick={() => {
           search("");
           setActive(0);
-          toggle(visible === "projects" ? false : "projects");
+          toggle(visible && visible !== "add" ? false : "projects");
         }}
       >
         {repo ? <ProjectAvatar name={name(repo)} /> : <Box />}
@@ -573,16 +573,6 @@ export function Projects({
         onClick={() => toggle(visible === "add" ? false : "add")}
       >
         <Plus size={17} />
-      </button>
-      <button
-        className="findRepo"
-        title="搜索仓库 (⌘/Ctrl + K)"
-        aria-label="搜索仓库"
-        disabled={busy}
-        aria-expanded={visible === "search"}
-        onClick={() => (visible === "search" ? toggle(false) : startSearch())}
-      >
-        <Search size={16} />
       </button>
       {visible && (
         <div className={visible === "add" ? "picker addPicker" : "picker"}>
@@ -656,6 +646,11 @@ export function Projects({
                 </p>
               )}
             </>
+          ) : visible === "projects" ? (
+            <>
+              {group("最近项目", recent, false)}
+              {!!saved.length && group("已添加仓库", saved, true)}
+            </>
           ) : (
             <>
               <button
@@ -694,22 +689,16 @@ export function Projects({
                 <FolderSearch />
                 扫描本地仓库
               </button>
-              {visible === "projects" && (
-                <>
-                  {repo && (
-                    <button
-                      onClick={() => {
-                        toggle(false);
-                        manageRemotes();
-                      }}
-                    >
-                      <Cloud />
-                      管理远程仓库
-                    </button>
-                  )}
-                  {group("最近项目", recent, false)}
-                  {!!saved.length && group("已添加仓库", saved, true)}
-                </>
+              {repo && (
+                <button
+                  onClick={() => {
+                    toggle(false);
+                    manageRemotes();
+                  }}
+                >
+                  <Cloud />
+                  管理远程仓库
+                </button>
               )}
             </>
           )}
