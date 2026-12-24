@@ -73,7 +73,7 @@ function Modal({
     </dialog>
   );
 }
-const demoNote = <p>示例仓库只读。请从左上角打开本地仓库后执行操作。</p>;
+const demoNote = <p>请先从左上角打开本地 Git 仓库后执行操作。</p>;
 const labels = {
   create: "创建分支",
   rename: "重命名",
@@ -412,19 +412,18 @@ export function Projects({
       document.removeEventListener("keydown", escape);
     };
   }, []);
-  const name = (s: string) => s.split(/[\\/]/).pop() || "orbit-web";
+  const name = (s: string) => s.split(/[\\/]/).pop() || "选择仓库";
   return (
     <div ref={ref} className="projects">
       <button
         disabled={busy}
         className="repo"
-        title={repo || "切换项目"}
+        title={repo || "打开或切换本地仓库"}
         aria-expanded={visible}
         onClick={() => toggle(!visible)}
       >
         <Box />
         <span>{name(repo)}</span>
-        {!repo && <small>示例</small>}
         <ChevronDown size={14} />
       </button>
       {visible && (
@@ -439,29 +438,31 @@ export function Projects({
             打开本地仓库
           </button>
           <h4>最近项目</h4>
-          {[...recent, ""].map((p) => (
-            <div className="projectItem" key={p}>
-              <button
-                title={p || "示例仓库"}
-                onClick={() => {
-                  toggle(false);
-                  load(p);
-                }}
-              >
-                <Box />
-                <span>
-                  {name(p)}
-                  <small>{p || "示例仓库 · 只读"}</small>
-                </span>
-                {p === repo && <Check />}
-              </button>
-              {p && (
+          {recent.length ? (
+            recent.map((p) => (
+              <div className="projectItem" key={p}>
+                <button
+                  title={p}
+                  onClick={() => {
+                    toggle(false);
+                    load(p);
+                  }}
+                >
+                  <Box />
+                  <span>
+                    {name(p)}
+                    <small>{p}</small>
+                  </span>
+                  {p === repo && <Check />}
+                </button>
                 <button title="从最近项目移除" onClick={() => forget(p)}>
                   <X size={14} />
                 </button>
-              )}
-            </div>
-          ))}
+              </div>
+            ))
+          ) : (
+            <p className="emptyDiff">暂无最近打开的仓库</p>
+          )}
         </div>
       )}
     </div>

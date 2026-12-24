@@ -51,14 +51,10 @@ import { ConflictMerge, type ConflictRequest } from "./ConflictMerge";
 import { ContextMenu, type ContextMenuState } from "./ContextMenu";
 import Board from "./Board";
 import {
-  demo,
-  sampleLog,
   parse,
   colors,
   ago,
   defaultBase,
-  compareDemo,
-  diffDemo,
   type Branch,
   type BranchDiff,
   type BranchStatus,
@@ -103,13 +99,11 @@ function App() {
   useEffect(() => localStorage.setItem("w:left", String(leftW)), [leftW]);
   useEffect(() => localStorage.setItem("w:right", String(rightW)), [rightW]);
   const [repo, path] = useState(""),
-    [rows, list] = useState(demo.slice(0, 5)),
-    [selected, select] = useState(() => restore("", rows)[0]),
+    [rows, list] = useState<Branch[]>([]),
+    [selected, select] = useState(0),
     [focus, locate] = useState(0);
-  const [base, setBase] = useState(() => restoreBase("", rows));
-  const [compare, setCompare] = useState<Record<string, BranchStatus>>(() =>
-    compareDemo(rows, restoreBase("", rows)),
-  );
+  const [base, setBase] = useState("");
+  const [compare, setCompare] = useState<Record<string, BranchStatus>>({});
   const [diff, setDiff] = useState<BranchDiff | null>(null);
   const [remoteInfo, setRemoteInfo] = useState<RemoteInfo | null>(null);
   const [workSnap, setWorkSnap] = useState<WorkSnapshot>();
@@ -118,16 +112,21 @@ function App() {
     [right, R] = useState(true),
     [mode, M] = useState<"canvas" | "history" | "work">("canvas"),
     [query, Q] = useState("");
-  const [order, setOrder] = useState(() => restore("", rows));
+  const [order, setOrder] = useState<number[]>([]);
   useEffect(() => {
-    if (base) localStorage.setItem("base:" + repo, base);
+    if (base && repo) localStorage.setItem("base:" + repo, base);
   }, [repo, base]);
   useEffect(() => {
-    localStorage.setItem(
-      "tree:" + repo,
-      JSON.stringify(order.map((i) => rows[i].name)),
-    );
+    if (repo && rows.length) {
+      localStorage.setItem(
+        "tree:" + repo,
+        JSON.stringify(order.map((i) => rows[i]?.name).filter(Boolean)),
+      );
+    }
   }, [repo, rows, order]);
+  useEffect(() => {
+    if (recent[0] && isTauri()) void load(recent[0]);
+  }, []);
   const [logs, setLogs] = useState<Record<number, Commit[]>>({});
   const log = logs[selected] ?? [];
   const [idx, I] = useState(0),
@@ -142,22 +141,30 @@ function App() {
     success = false,
     message?: string,
   ) {
+    if (!p) {
+      path("");
+      list([]);
+      setLogs({});
+      setOrder([]);
+      setBase("");
+      setCompare({});
+      setDiff(null);
+      return;
+    }
     const sameRepo = p === repo;
     B(true);
     setBusyText(sameRepo ? "正在同步分支与画布…" : "正在加载仓库…");
     try {
-      const data = p ? await invoke<string>("branches", { path: p }) : "";
-      if (p && !data) throw Error("此仓库暂无本地分支，请选择已有提交的仓库。");
-      const result = p
-        ? data
-            .trimEnd()
-            .split("\n")
-            .map((line) => {
-              const [name, head, ...rest] = line.split("\0");
-              return { name, head: head === "*", ...parse(rest.join("\0")) };
-            })
-        : demo.slice(0, 5);
-      if (p) remember((old) => [p, ...old.filter((v) => v !== p)].slice(0, 12));
+      const data = await invoke<string>("branches", { path: p });
+      if (!data) throw Error("此仓库暂无本地分支，请选择已有提交的仓库。");
+      const result = data
+        .trimEnd()
+        .split("\n")
+        .map((line) => {
+          const [name, head, ...rest] = line.split("\0");
+          return { name, head: head === "*", ...parse(rest.join("\0")) };
+        });
+      remember((old) => [p, ...old.filter((v) => v !== p)].slice(0, 12));
       const visible = restore(p, result);
       const index = result.findIndex((row) => row.name === target);
       if (index >= 0 && !visible.includes(index)) visible.push(index);
@@ -169,12 +176,12 @@ function App() {
         visible.map(async (i) => {
           const branch = result[i];
           if (!branch) return;
-          freshLogs[i] = p
-            ? (await invoke<string>("history", { path: p, oid: branch.oid }))
-                .trimEnd()
-                .split("\n")
-                .map(parse)
-            : sampleLog(branch);
+          freshLogs[i] = (
+            await invoke<string>("history", { path: p, oid: branch.oid })
+          )
+            .trimEnd()
+            .split("\n")
+            .map(parse);
         }),
       );
 
@@ -195,7 +202,7 @@ function App() {
           ? message
           : success
             ? "已合并到 " + target + " · 未推送"
-            : "已刷新 " + (p ? "本地" : "示例") + "分支",
+            : "已刷新本地分支",
       );
     } catch (e) {
       say((success || message ? "操作成功，但刷新失败。" : "") + String(e));
@@ -472,9 +479,8 @@ function App() {
   const workCount = (workSnap?.files || "").split("\0").filter(Boolean).length;
   useEffect(() => {
     let live = true;
-    if (!base || !rows.some((r) => r.name === base)) return;
-    if (!repo) {
-      setCompare(compareDemo(rows, base));
+    if (!repo || !base || !rows.some((r) => r.name === base)) {
+      setCompare({});
       return;
     }
     invoke<BranchStatus[]>("compare_branches", { path: repo, base })
@@ -494,7 +500,7 @@ function App() {
   useEffect(() => {
     let live = true;
     const current = rows[selected];
-    if (!base || !current || !rows.some((r) => r.name === base)) {
+    if (!repo || !base || !current || !rows.some((r) => r.name === base)) {
       setDiff(null);
       return;
     }
@@ -507,10 +513,6 @@ function App() {
         extra: [],
         missing: [],
       });
-      return;
-    }
-    if (!repo) {
-      setDiff(diffDemo(rows, base, current.name));
       return;
     }
     invoke<{
@@ -543,18 +545,19 @@ function App() {
   }, [repo, rows, base, selected]);
   useEffect(() => {
     let live = true;
+    if (!repo) return;
     async function read() {
-      const missing = order.filter((i) => !logs[i]);
+      const missing = order.filter((i) => !logs[i] && rows[i]);
       for (const i of missing) {
         if (!live) return;
         const branch = rows[i];
         try {
-          const items = repo
-            ? (await invoke<string>("history", { path: repo, oid: branch.oid }))
-                .trimEnd()
-                .split("\n")
-                .map(parse)
-            : sampleLog(branch);
+          const items = (
+            await invoke<string>("history", { path: repo, oid: branch.oid })
+          )
+            .trimEnd()
+            .split("\n")
+            .map(parse);
           if (live) setLogs((old) => ({ ...old, [i]: items }));
         } catch (e) {
           if (live) say(String(e));
@@ -742,9 +745,9 @@ function App() {
                 本地分支 <i />
                 {order.length} / {rows.length}
                 <button
-                  disabled={busy}
+                  disabled={busy || !b}
                   title="新建分支"
-                  onClick={() => manage({ branch: b, op: "create" })}
+                  onClick={() => b && manage({ branch: b, op: "create" })}
                 >
                   <Plus size={15} />
                 </button>
@@ -886,50 +889,74 @@ function App() {
           </>
         )}
         <article hidden={mode !== "canvas"}>
-          <Board
-            key={repo}
-            transfer={(i, c, j, action) => {
-              if (!busy)
-                request({
-                  source: rows[i],
-                  commit: c,
-                  target: rows[j],
-                  action,
-                });
-            }}
-            merge={(i, j) => {
-              if (!busy) merging({ source: rows[i], target: rows[j] });
-            }}
-            batchPick={(from, commits, to) => {
-              if (!busy) void runBatchPick(from, commits, to);
-            }}
-            rows={rows}
-            selected={selected}
-            select={(i, index, showDiff) => {
-              pick(i, index);
-              setRightTab(showDiff ? "compare" : "commit");
-              R(true);
-            }}
-            order={order}
-            reorder={setOrder}
-            logs={logs}
-            active={c?.oid}
-            focus={focus}
-            base={base}
-            setBase={(name) => {
-              setBase(name);
-              const idx = rows.findIndex((r) => r.name === name);
-              if (idx >= 0 && !order.includes(idx)) setOrder([idx, ...order]);
-            }}
-            compare={compare}
-            diff={diff}
-            onBranchContext={openBranchMenu}
-            onCommitContext={openCommitMenu}
-          />
+          {repo && rows.length > 0 ? (
+            <Board
+              key={repo}
+              transfer={(i, c, j, action) => {
+                if (!busy)
+                  request({
+                    source: rows[i],
+                    commit: c,
+                    target: rows[j],
+                    action,
+                  });
+              }}
+              merge={(i, j) => {
+                if (!busy) merging({ source: rows[i], target: rows[j] });
+              }}
+              batchPick={(from, commits, to) => {
+                if (!busy) void runBatchPick(from, commits, to);
+              }}
+              rows={rows}
+              selected={selected}
+              select={(i, index, showDiff) => {
+                pick(i, index);
+                setRightTab(showDiff ? "compare" : "commit");
+                R(true);
+              }}
+              order={order}
+              reorder={setOrder}
+              logs={logs}
+              active={c?.oid}
+              focus={focus}
+              base={base}
+              setBase={(name) => {
+                setBase(name);
+                const idx = rows.findIndex((r) => r.name === name);
+                if (idx >= 0 && !order.includes(idx)) setOrder([idx, ...order]);
+              }}
+              compare={compare}
+              diff={diff}
+              onBranchContext={openBranchMenu}
+              onCommitContext={openCommitMenu}
+            />
+          ) : (
+            <div className="emptyRepo">
+              <Box size={36} />
+              <h2>打开本地 Git 仓库</h2>
+              <p>选择任意本地仓库文件夹，在画布中直观对比分支、拖拽对齐合并与解决冲突。</p>
+              <button className="primary" onClick={choose}>
+                <FolderOpen size={15} />
+                打开本地仓库
+              </button>
+              {recent.length > 0 && (
+                <div className="emptyRecent">
+                  <h4>最近项目</h4>
+                  {recent.slice(0, 5).map((p) => (
+                    <button key={p} onClick={() => load(p)}>
+                      <Box size={14} />
+                      <span>{p.split(/[\\/]/).pop()}</span>
+                      <small>{p}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </article>
         {mode === "history" && (
           <article className="history">
-            <h3>{b.name} · 最近提交</h3>
+            <h3>{b ? b.name + " · 最近提交" : "提交历史"}</h3>
             {commits}
           </article>
         )}
@@ -1333,7 +1360,7 @@ function App() {
         )}
         <i />
         <u />
-        {repo ? "本地仓库" : "示例仓库 · 只读"}
+        {repo ? "本地仓库" : "未打开仓库"}
         <em />
         GitCanvas
       </div>

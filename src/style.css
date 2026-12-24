@@ -2052,6 +2052,98 @@ button:disabled {
 .batchBar .primary:hover {
   background: #7055df;
 }
+.tools {
+  bottom: 40px;
+}
+.batchBar {
+  bottom: 88px;
+}
+.shortcutBar {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: default;
+}
+.shortcutBar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.shortcutBar kbd {
+  font:
+    10.5px ui-monospace,
+    Menlo,
+    monospace;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+.emptyRepo {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+}
+.emptyRepo > svg {
+  color: var(--accent);
+}
+.emptyRepo h2 {
+  margin: 4px 0 0;
+}
+.emptyRepo p {
+  margin: 0 0 8px;
+  max-width: 380px;
+}
+.emptyRepo .primary {
+  background: #644ad0;
+  color: white;
+  padding: 9px 18px;
+}
+.emptyRepo .primary:hover {
+  background: #7055df;
+}
+.emptyRecent {
+  margin-top: 18px;
+  width: min(360px, 90%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.emptyRecent h4 {
+  margin: 0 0 6px;
+}
+.emptyRecent button {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.emptyRecent button small {
+  margin-left: auto;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .conflictTop {
   border-bottom: 1px solid var(--line);
   background: var(--panel);

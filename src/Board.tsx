@@ -431,8 +431,9 @@ export default function Board({
   }, []);
   return (
     <div
-      className={"board " + (panMode ? "hand" : "selectMode")}
+      className={"board " + (panMode ? "hand" : "")}
       ref={el}
+      onContextMenu={(e) => e.preventDefault()}
       onScroll={(e) => {
         if (e.currentTarget.scrollTop || e.currentTarget.scrollLeft) {
           e.currentTarget.scrollTop = 0;
@@ -445,7 +446,7 @@ export default function Board({
         backgroundPosition: v.x + "px " + v.y + "px",
       }}
       onPointerDown={(e) => {
-        if (e.button !== 0 && e.button !== 1) return;
+        if (e.button !== 0 && e.button !== 1 && e.button !== 2) return;
         const node = (e.target as HTMLElement).closest<HTMLElement>(
           "[data-index]",
         );
@@ -468,8 +469,8 @@ export default function Board({
           e.currentTarget.setPointerCapture(e.pointerId);
           return;
         }
-        // Blank canvas: in select/edit mode (!panMode) with left click, start marquee box selection
-        if (!panMode && e.button === 0) {
+        // Right-click drag on blank canvas: draw marquee selection box
+        if (e.button === 2 && !(e.target as HTMLElement).closest("[data-index],[data-oid]")) {
           const rect = e.currentTarget.getBoundingClientRect();
           const lx = e.clientX - rect.left;
           const ly = e.clientY - rect.top;
@@ -478,13 +479,17 @@ export default function Board({
           e.currentTarget.setPointerCapture(e.pointerId);
           return;
         }
-        drag.current = {
-          i: -1,
-          origin: v,
-          x: e.clientX,
-          y: e.clientY,
-        };
-        e.currentTarget.setPointerCapture(e.pointerId);
+        // Left-click / middle-click / Space drag on blank canvas: pan canvas
+        if (e.button === 0 || e.button === 1) {
+          if (pickedIds.size > 0 && e.button === 0) setPickedIds(new Set());
+          drag.current = {
+            i: -1,
+            origin: v,
+            x: e.clientX,
+            y: e.clientY,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
       }}
       onPointerUp={(e) => {
         if (marquee) {
@@ -1006,6 +1011,26 @@ export default function Board({
         >
           <LayoutGrid />
         </button>
+      </div>
+      <div className="shortcutBar" onPointerDown={(e) => e.stopPropagation()}>
+        <span>
+          <kbd>左键</kbd> 拖动画布
+        </span>
+        <span>
+          <kbd>右键</kbd> 框选节点
+        </span>
+        <span>
+          <kbd>⌘</kbd>+<kbd>单击</kbd> 多选
+        </span>
+        <span>
+          <kbd>Shift</kbd>+<kbd>单击</kbd> 首尾连选
+        </span>
+        <span>
+          <kbd>Space</kbd> 抓手平移
+        </span>
+        <span>
+          <kbd>⌘</kbd>+<kbd>滚轮</kbd> 缩放
+        </span>
       </div>
     </div>
   );
