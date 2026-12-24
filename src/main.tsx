@@ -46,8 +46,9 @@ import {
   Settings,
   User,
   Calendar,
-  Folder,
+  ArrowUpDown,
 } from "lucide-react";
+import type { AlignMode } from "./tree";
 import {
   applySettings,
   loadSettings,
@@ -879,40 +880,28 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // IDEA-style Git content filter state
+  // Unified canvas & filter toolbar state
+  const [alignMode, setAlignMode] = useState<AlignMode>("compare");
   const [filterText, setFilterText] = useState("");
   const [filterRegex, setFilterRegex] = useState(false);
   const [filterCase, setFilterCase] = useState(false);
   const [filterAuthor, setFilterAuthor] = useState("");
   const [filterDays, setFilterDays] = useState(0);
-  const [filterPath, setFilterPath] = useState("");
-  const [pathMatchedOids, setPathMatchedOids] = useState<Set<string> | null>(null);
 
-  useEffect(() => {
-    if (!repo || !filterPath.trim()) {
-      setPathMatchedOids(null);
-      return;
-    }
-    let live = true;
-    const timer = setTimeout(() => {
-      const tipOids = order.map((i) => rows[i]?.oid).filter(Boolean);
-      invoke<string[]>("filter_path_commits", {
-        path: repo,
-        oids: tipOids,
-        filePath: filterPath.trim(),
-      })
-        .then((list) => {
-          if (live) setPathMatchedOids(new Set(list));
-        })
-        .catch(() => {
-          if (live) setPathMatchedOids(new Set());
-        });
-    }, 280);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [repo, filterPath, order, rows]);
+  function sortByAhead() {
+    const sorted = [...order].sort((a, b) => {
+      const ra = rows[a],
+        rb = rows[b];
+      if (ra.name === base) return -1;
+      if (rb.name === base) return 1;
+      const sa = compare[ra.name] ?? { ahead: 0, behind: 0 };
+      const sb = compare[rb.name] ?? { ahead: 0, behind: 0 };
+      if (sb.ahead !== sa.ahead) return sb.ahead - sa.ahead;
+      if (sa.behind !== sb.behind) return sa.behind - sb.behind;
+      return a - b;
+    });
+    setOrder(sorted);
+  }
 
   const allAuthors = useMemo(() => {
     const set = new Set<string>();
@@ -925,8 +914,7 @@ function App() {
   const hasFilter = !!(
     filterText.trim() ||
     filterAuthor ||
-    filterDays > 0 ||
-    filterPath.trim()
+    filterDays > 0
   );
 
   const filterMatched = useMemo(() => {
@@ -947,9 +935,8 @@ function App() {
       for (const c of list) {
         if (filterAuthor && c.author !== filterAuthor) continue;
         if (minTime > 0 && c.time < minTime) continue;
-        if (pathMatchedOids && !pathMatchedOids.has(c.oid)) continue;
         if (text) {
-          const hay = `${c.title} ${c.oid}`;
+          const hay = `${c.title} ${c.oid} ${c.author}`;
           if (filterRegex) {
             if (!re || !re.test(hay)) continue;
           } else if (filterCase) {
@@ -969,105 +956,134 @@ function App() {
     filterCase,
     filterAuthor,
     filterDays,
-    pathMatchedOids,
     logs,
   ]);
 
   const filterBar = repo ? (
-    <div className="gitFilterBar">
-      <div className="filterSearchBox">
-        <Search size={13} />
-        <input
-          value={filterText}
-          placeholder="筛选提交信息或 Hash…"
-          onChange={(e) => setFilterText(e.target.value)}
-        />
-        {filterText && (
+    <div className="canvasToolbar">
+      {mode === "canvas" && (
+        <div className="toolbarGroup">
+          <div className="ghostSelect">
+            <Flag size={13} />
+            <span className="toolbarLabel">基准</span>
+            <select
+              aria-label="基准分支"
+              value={base}
+              onChange={(e) => chooseBase(e.target.value)}
+            >
+              {rows.map((r) => (
+                <option key={r.name} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <em />
+          <div className="alignSwitch">
+            <button
+              className={alignMode === "compare" ? "chosen" : ""}
+              onClick={() => setAlignMode("compare")}
+              title="按分支对比对齐"
+            >
+              对比对齐
+            </button>
+            <button
+              className={alignMode === "topo" ? "chosen" : ""}
+              onClick={() => setAlignMode("topo")}
+              title="按 Git 拓扑时间顺序"
+            >
+              拓扑顺序
+            </button>
+          </div>
           <button
-            className="filterMiniBtn"
-            title="清空关键词"
-            onClick={() => setFilterText("")}
+            className="toolbarGhostBtn"
+            title="按领先程度排列画布分支"
+            disabled={order.some((i) => !compare[rows[i]?.name])}
+            onClick={sortByAhead}
           >
-            <X size={12} />
+            <ArrowUpDown size={13} />
+            排序
           </button>
-        )}
-        <button
-          className={"filterToggle " + (filterRegex ? "on" : "")}
-          title="正则表达式匹配 (.*)"
-          onClick={() => setFilterRegex(!filterRegex)}
-        >
-          .*
-        </button>
-        <button
-          className={"filterToggle " + (filterCase ? "on" : "")}
-          title="区分大小写 (Cc)"
-          onClick={() => setFilterCase(!filterCase)}
-        >
-          Cc
-        </button>
-      </div>
-      <div className="filterSelect">
-        <User size={13} />
-        <select
-          aria-label="按用户筛选"
-          value={filterAuthor}
-          onChange={(e) => setFilterAuthor(e.target.value)}
-        >
-          <option value="">全部用户</option>
-          {allAuthors.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="filterSelect">
-        <Calendar size={13} />
-        <select
-          aria-label="按日期筛选"
-          value={filterDays}
-          onChange={(e) => setFilterDays(Number(e.target.value))}
-        >
-          <option value={0}>全部日期</option>
-          <option value={1}>最近 1 天</option>
-          <option value={3}>最近 3 天</option>
-          <option value={7}>最近 7 天</option>
-          <option value={30}>最近 30 天</option>
-        </select>
-      </div>
-      <div className="filterPathBox">
-        <Folder size={13} />
-        <input
-          value={filterPath}
-          placeholder="路径筛选，如 src/"
-          onChange={(e) => setFilterPath(e.target.value)}
-        />
-        {filterPath && (
-          <button
-            className="filterMiniBtn"
-            title="清空路径"
-            onClick={() => setFilterPath("")}
-          >
-            <X size={12} />
-          </button>
-        )}
-      </div>
-      {hasFilter && (
-        <>
-          <span className="badge base">命中 {filterMatched?.size ?? 0} 条</span>
-          <button
-            className="filterClear"
-            onClick={() => {
-              setFilterText("");
-              setFilterAuthor("");
-              setFilterDays(0);
-              setFilterPath("");
-            }}
-          >
-            重置
-          </button>
-        </>
+        </div>
       )}
+      <i />
+      <div className="toolbarGroup">
+        <div className="filterSearchBox">
+          <Search size={13} />
+          <input
+            value={filterText}
+            placeholder="筛选提交…"
+            onChange={(e) => setFilterText(e.target.value)}
+          />
+          {filterText && (
+            <button
+              className="filterMiniBtn"
+              title="清空关键词"
+              onClick={() => setFilterText("")}
+            >
+              <X size={12} />
+            </button>
+          )}
+          <button
+            className={"filterToggle " + (filterRegex ? "on" : "")}
+            title="正则表达式匹配 (.*)"
+            onClick={() => setFilterRegex(!filterRegex)}
+          >
+            .*
+          </button>
+          <button
+            className={"filterToggle " + (filterCase ? "on" : "")}
+            title="区分大小写 (Cc)"
+            onClick={() => setFilterCase(!filterCase)}
+          >
+            Cc
+          </button>
+        </div>
+        <div className="ghostSelect">
+          <User size={13} />
+          <select
+            aria-label="按用户筛选"
+            value={filterAuthor}
+            onChange={(e) => setFilterAuthor(e.target.value)}
+          >
+            <option value="">全部用户</option>
+            {allAuthors.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="ghostSelect">
+          <Calendar size={13} />
+          <select
+            aria-label="按日期筛选"
+            value={filterDays}
+            onChange={(e) => setFilterDays(Number(e.target.value))}
+          >
+            <option value={0}>全部日期</option>
+            <option value={1}>最近 1 天</option>
+            <option value={3}>最近 3 天</option>
+            <option value={7}>最近 7 天</option>
+            <option value={30}>最近 30 天</option>
+          </select>
+        </div>
+        {hasFilter && (
+          <>
+            <span className="badge base">命中 {filterMatched?.size ?? 0}</span>
+            <button
+              className="filterClear"
+              onClick={() => {
+                setFilterText("");
+                setFilterAuthor("");
+                setFilterDays(0);
+              }}
+            >
+              重置
+            </button>
+          </>
+        )}
+      </div>
     </div>
   ) : null;
 
@@ -1441,6 +1457,7 @@ function App() {
                 diff={diff}
                 incoming={incoming}
                 introduced={introduced}
+                alignMode={alignMode}
                 filterMatched={filterMatched}
                 onIncoming={(local,remote)=>{
                   if(busy)return;

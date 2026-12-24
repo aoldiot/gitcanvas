@@ -65,6 +65,28 @@ export function WorkView({
   const [message, setMessage] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [diffMode, setDiffMode] = useState<"split" | "unified">("split");
+  const [leftW, setLeftW] = useState(() =>
+    Number(localStorage.getItem("w:workLeft") || 320),
+  );
+  useEffect(() => localStorage.setItem("w:workLeft", String(leftW)), [leftW]);
+  function startResize(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = leftW;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      setLeftW(Math.max(220, Math.min(580, startW + (ev.clientX - startX))));
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("lostpointercapture", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("lostpointercapture", up);
+  }
   const [preview, setPreview] = useState<{
     snapshot: typeof snapshot;
     path: string;
@@ -364,7 +386,7 @@ export function WorkView({
 
   return (
     <article className="workView">
-      <div className="workLeft">
+      <div className="workLeft" style={{ width: leftW }}>
         <div className="workToolbar">
           <strong>更改 ({items.length})</strong>
           <small>
@@ -438,6 +460,11 @@ export function WorkView({
         </div>
       </div>
 
+      <div
+        className="resizer"
+        title="拖动调整更改栏宽度"
+        onPointerDown={startResize}
+      />
       <div className="workRight">
         {selectedItem ? (
           <>

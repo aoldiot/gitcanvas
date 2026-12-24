@@ -46,6 +46,7 @@ export default function Board({
   compare,
   diff,
   incoming, introduced, onIncoming,
+  alignMode,
   filterMatched,
   onBranchContext,
   onCommitContext,
@@ -74,6 +75,7 @@ export default function Board({
   diff: BranchDiff | null;
   incoming: Map<number,Incoming>;
   introduced: Set<string>;
+  alignMode: AlignMode;
   filterMatched?: Set<string> | null;
   onIncoming: (local:Branch,remote:RemoteBranch)=>void;
   onBranchContext?: (e: React.MouseEvent, branchIndex: number) => void;
@@ -127,7 +129,6 @@ export default function Board({
   }
   const moving =
     linking && Math.hypot(linking.x - linking.sx, linking.y - linking.sy) > 5;
-  const [alignMode, setAlignMode] = useState<AlignMode>("compare");
   const baseIndex = rows.findIndex((r) => r.name === base);
   const tree = useMemo(
     () =>
@@ -250,12 +251,6 @@ export default function Board({
     const id=window.setTimeout(()=>announce(""),2600);
     return ()=>window.clearTimeout(id);
   },[feedback]);
-  function switchMode(mode:AlignMode) {
-    if(mode===alignMode)return;
-    setAlignMode(mode);
-    announce((mode==="compare"?"同一提交或唯一等价补丁同行，行序不代表父子关系":"按父子关系排列，共同提交只显示一次")+
-      (pickedInfo?" · 已清除原视图选区":""));
-  }
   const effectiveBatchTarget =
     batchTarget &&
     rows.some((r) => r.name === batchTarget) &&
@@ -276,7 +271,7 @@ export default function Board({
       : {
           z: 1,
           x: Math.round(Math.max(24, (e.clientWidth - tree.width) / 2)),
-          y: 66,
+          y: 20,
         };
     view(next);
     if (all) announce("已适应全部可见分支 · " + order.length + " 列");
@@ -723,7 +718,7 @@ export default function Board({
           const isBase = rows[i].name === base;
           const st = compare[rows[i].name];
           const hy = tree.headers.get(i) ?? 30;
-          const stickyTop = (62 - v.y) / v.z;
+          const stickyTop = (14 - v.y) / v.z;
           const effectiveTop = Math.max(hy, stickyTop);
           const isSticky = effectiveTop > hy + 2;
           const pending=incoming.get(i);
@@ -859,7 +854,7 @@ export default function Board({
               style={
                 {
                   left: x - 10,
-                  top: y - 24,
+                  top: y - 32,
                   "--c": colors[lane % 5],
                 } as React.CSSProperties
               }
@@ -886,14 +881,14 @@ export default function Board({
               <span>
                 <span className="commitTitle">{c.title}</span>
                 <code>
-                  {c.oid.slice(0, 7)}
-                  <i className="commitAuthor" title={c.author}>
-                    {c.author}
-                  </i>
-                  {isAligned && <i className="commitTag aligned">{isPatch ? "补丁等价" : "同一提交"}</i>}
+                  <span className="commitHash">{c.oid.slice(0, 7)}</span>
+                  <span className="authorTag">{c.author}</span>
                   {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
                   {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
                 </code>
+                <time className="commitTime">
+                  {new Date(c.time * 1000).toLocaleString("sv-SE").slice(0, 16)}
+                </time>
               </span>
             </button>
           );
@@ -1007,66 +1002,6 @@ export default function Board({
           </button>
         </div>
       )}
-      <div className="baseBar" onPointerDown={(e) => e.stopPropagation()}>
-        <Flag size={13} />
-        <span>基准分支</span>
-        <select
-          aria-label="基准分支"
-          value={base}
-          onChange={(e) => setBase(e.target.value)}
-        >
-          {rows.map((r) => (
-            <option key={r.name} value={r.name}>
-              {r.name}
-            </option>
-          ))}
-        </select>
-        <em />
-        <div className="alignSwitch">
-          <button
-            className={alignMode === "compare" ? "chosen" : ""}
-            aria-pressed={alignMode==="compare"} onClick={() => switchMode("compare")}
-            title="每列最近 60 条。提交 ID 相同或补丁唯一匹配时同行，重复补丁仅按 ID 对齐"
-          >
-            对比对齐
-          </button>
-          <button
-            className={alignMode === "topo" ? "chosen" : ""}
-            aria-pressed={alignMode==="topo"} onClick={() => switchMode("topo")}
-            title="按父子关系排列，共同提交只显示一次"
-          >
-            拓扑顺序
-          </button>
-        </div>
-        <em />
-        <details className="canvasOptions" onKeyDown={e => {
-          if (e.key === "Escape") e.currentTarget.open = false;
-        }} onBlur={e => {
-          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) {
-            e.currentTarget.open = false;
-          }
-        }}>
-          <summary>更多</summary>
-          <div>
-            <span className="legend">
-              <i className="dot ahead" />
-              历史领先
-            </span>
-            <span className="legend">
-              <i className="dot behind" />
-              历史落后
-            </span>
-            <button title="按领先程度排列画布分支"
-              disabled={order.some(i => !compare[rows[i].name])}
-              onClick={e => {
-                sortByAhead();
-                e.currentTarget.closest("details")!.open = false;
-              }}>
-              <ArrowUpDown size={13} /> 按领先排序
-            </button>
-          </div>
-        </details>
-      </div>
       {(feedback || panMode) && <div className="viewHint" role="status">
         {panMode ? spaceHeld && !hand ? "临时平移 · 松开空格退出" : "平移模式 · Esc 或点击箭头恢复选择" : feedback}
       </div>}

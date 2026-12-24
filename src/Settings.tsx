@@ -1,5 +1,14 @@
-import { useEffect, useRef } from "react";
-import { Monitor, Moon, Settings, Sun, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Info,
+  Keyboard,
+  Monitor,
+  Moon,
+  Palette,
+  Settings,
+  Sun,
+  X,
+} from "lucide-react";
 
 export type AppSettings = {
   theme: "system" | "light" | "dark";
@@ -9,7 +18,7 @@ export type AppSettings = {
 
 export const defaultSettings: AppSettings = {
   theme: "system",
-  accent: "#6652cd",
+  accent: "#7c6af7",
   fontSize: 13,
 };
 
@@ -37,12 +46,14 @@ export function applySettings(s: AppSettings) {
 }
 
 const accents = [
-  { name: "星云紫", color: "#6652cd" },
-  { name: "海洋蓝", color: "#2f7cf6" },
-  { name: "翡翠绿", color: "#149e72" },
-  { name: "琥珀橙", color: "#d97706" },
-  { name: "绯红粉", color: "#d9467a" },
+  { name: "星云紫", color: "#7c6af7" },
+  { name: "海洋蓝", color: "#3b82f6" },
+  { name: "翡翠绿", color: "#10b981" },
+  { name: "琥珀橙", color: "#f59e0b" },
+  { name: "绯红粉", color: "#ec4899" },
 ];
+
+type Tab = "appearance" | "shortcuts" | "about";
 
 export function SettingsDialog({
   settings,
@@ -54,6 +65,7 @@ export function SettingsDialog({
   close: () => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
+  const [tab, setTab] = useState<Tab>("appearance");
 
   useEffect(() => {
     const el = modal.current!;
@@ -70,91 +82,166 @@ export function SettingsDialog({
         close();
       }}
     >
-      <h3>
-        <Settings size={16} />
-        设置
-        <small className="badge synced">⌘,</small>
-        <i />
-        <button title="关闭" onClick={close}>
-          <X />
-        </button>
-      </h3>
-      <div className="settingsBody">
-        <div className="settingRow">
-          <div>
-            <strong>外观主题</strong>
-            <p>切换浅色、深色或跟随系统外观</p>
-          </div>
-          <div className="themeChoices">
-            {(
-              [
-                ["system", "跟随系统", <Monitor size={14} key="s" />],
-                ["light", "浅色", <Sun size={14} key="l" />],
-                ["dark", "深色", <Moon size={14} key="d" />],
-              ] as const
-            ).map(([key, label, icon]) => (
-              <button
-                key={key}
-                className={settings.theme === key ? "chosen" : ""}
-                onClick={() => update({ ...settings, theme: key })}
-              >
-                {icon}
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+      <div className="settingsHeader">
+        <h3>
+          <Settings size={16} />
+          设置
+          <i />
+          <button title="关闭" onClick={close}>
+            <X />
+          </button>
+        </h3>
+      </div>
 
-        <div className="settingRow">
-          <div>
-            <strong>主题强调色</strong>
-            <p>自定义选中态、按钮与高亮配色</p>
-          </div>
-          <div className="accentSwatches">
-            {accents.map((a) => (
-              <button
-                key={a.color}
-                title={a.name}
-                className={
-                  "swatch " + (settings.accent === a.color ? "chosen" : "")
-                }
-                style={{ background: a.color }}
-                onClick={() => update({ ...settings, accent: a.color })}
-              />
-            ))}
-          </div>
-        </div>
+      <div className="settingsSplit">
+        <aside className="settingsNav">
+          <button
+            className={tab === "appearance" ? "chosen" : ""}
+            onClick={() => setTab("appearance")}
+          >
+            <Palette size={15} />
+            <span>外观</span>
+          </button>
+          <button
+            className={tab === "shortcuts" ? "chosen" : ""}
+            onClick={() => setTab("shortcuts")}
+          >
+            <Keyboard size={15} />
+            <span>快捷键</span>
+          </button>
+          <button
+            className={tab === "about" ? "chosen" : ""}
+            onClick={() => setTab("about")}
+          >
+            <Info size={15} />
+            <span>关于</span>
+          </button>
+        </aside>
 
-        <div className="settingRow">
-          <div>
-            <strong>界面字号</strong>
-            <p>调整界面与提交卡片的文字大小</p>
-          </div>
-          <div className="themeChoices">
-            {[
-              [12, "紧凑"],
-              [13, "标准"],
-              [14, "舒适"],
-            ].map(([size, label]) => (
-              <button
-                key={size}
-                className={settings.fontSize === size ? "chosen" : ""}
-                onClick={() =>
-                  update({ ...settings, fontSize: size as number })
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <div className="settingsContent">
+          {tab === "appearance" && (
+            <>
+              <h4>外观</h4>
+              <div className="settingRow">
+                <div>
+                  <strong>外观主题</strong>
+                  <p>切换浅色、深色或跟随系统外观</p>
+                </div>
+                <div className="themeChoices">
+                  {(
+                    [
+                      ["system", "跟随系统", <Monitor size={14} key="s" />],
+                      ["light", "浅色", <Sun size={14} key="l" />],
+                      ["dark", "深色", <Moon size={14} key="d" />],
+                    ] as const
+                  ).map(([key, label, icon]) => (
+                    <button
+                      key={key}
+                      className={settings.theme === key ? "chosen" : ""}
+                      onClick={() => update({ ...settings, theme: key })}
+                    >
+                      {icon}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settingRow">
+                <div>
+                  <strong>主题强调色</strong>
+                  <p>自定义选中态、按钮与高亮配色</p>
+                </div>
+                <div className="accentSwatches">
+                  {accents.map((a) => (
+                    <button
+                      key={a.color}
+                      title={a.name}
+                      className={
+                        "swatch " +
+                        (settings.accent === a.color ? "chosen" : "")
+                      }
+                      style={{ background: a.color }}
+                      onClick={() => update({ ...settings, accent: a.color })}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="settingRow">
+                <div>
+                  <strong>界面字号</strong>
+                  <p>调整界面与提交卡片的文字大小</p>
+                </div>
+                <div className="themeChoices">
+                  {[
+                    [12, "紧凑"],
+                    [13, "标准"],
+                    [14, "舒适"],
+                  ].map(([size, label]) => (
+                    <button
+                      key={size}
+                      className={settings.fontSize === size ? "chosen" : ""}
+                      onClick={() =>
+                        update({ ...settings, fontSize: size as number })
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === "shortcuts" && (
+            <>
+              <h4>快捷键</h4>
+              <div className="shortcutList">
+                {[
+                  ["打开设置", "⌘ ,"],
+                  ["撤销未推送提交", "⌘ Z"],
+                  ["恢复已撤销提交", "⌘ ⇧ Z"],
+                  ["拖动画布", "左键拖动空白"],
+                  ["框选多个提交", "右键拖动空白"],
+                  ["多选 / 取消节点", "⌘ + 单击"],
+                  ["首尾区间连选", "Shift + 单击"],
+                  ["临时抓手平移", "按住 Space"],
+                  ["画布缩放", "⌘ + 滚轮"],
+                ].map(([label, keys]) => (
+                  <div className="shortcutRow" key={label}>
+                    <span>{label}</span>
+                    <kbd>{keys}</kbd>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {tab === "about" && (
+            <>
+              <h4>关于 GitCanvas</h4>
+              <p className="aboutText">
+                GitCanvas 是一款基于 Rust + Tauri + React + PixiJS
+                构建的跨平台可视化画布 Git 桌面客户端，支持多分支对比对齐、拖拽合并与
+                IDEA 风格冲突解决。
+              </p>
+              <dl className="aboutMeta">
+                <dt>版本</dt>
+                <dd>v0.1.0</dd>
+                <dt>仓库</dt>
+                <dd>github.com/aoldiot/gitcanvas</dd>
+              </dl>
+            </>
+          )}
         </div>
       </div>
-      <div className="mergeActions">
-        <button
-          onClick={() => update(defaultSettings)}
-        >
-          恢复默认
-        </button>
+
+      <div className="settingsFooter">
+        {tab === "appearance" && (
+          <button onClick={() => update(defaultSettings)}>恢复默认</button>
+        )}
+        <i />
         <button className="primary" onClick={close}>
           完成
         </button>

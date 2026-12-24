@@ -1,8 +1,8 @@
 import type { BranchStatus, Commit } from "./data";
-export const pitch = 204,
-  step = 82,
-  top = 108,
-  headerOffset = 78;
+export const pitch = 224,
+  step = 98,
+  top = 136,
+  headerOffset = 104;
 export type Node = {
   id: string;
   commit: Commit;

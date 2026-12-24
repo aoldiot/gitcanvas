@@ -18,28 +18,28 @@
     --bg: #141519;
     --panel: #1c1d22;
     --line: #303138;
-    --muted: #a2a4b1;
-    --text: #f0eff6;
+    --muted: #a9acb9;
+    --text: #f3f3f8;
     --soft: #2e3038;
     --dot: #33343d;
-    --card: #24252c;
+    --card: #23242b;
     --border: #43454f;
     --shade: #05061244;
-    --accent: var(--user-accent, #ad9aff);
+    --accent: color-mix(in srgb, var(--user-accent, #8b7aff) 76%, white);
   }
 }
 :root[data-theme="dark"] {
   --bg: #141519;
   --panel: #1c1d22;
   --line: #303138;
-  --muted: #a2a4b1;
-  --text: #f0eff6;
+  --muted: #a9acb9;
+  --text: #f3f3f8;
   --soft: #2e3038;
   --dot: #33343d;
-  --card: #24252c;
+  --card: #23242b;
   --border: #43454f;
   --shade: #05061244;
-  --accent: var(--user-accent, #ad9aff);
+  --accent: color-mix(in srgb, var(--user-accent, #8b7aff) 76%, white);
 }
 * {
   box-sizing: border-box;
@@ -56,8 +56,7 @@ textarea {
     "PingFang SC",
     sans-serif;
   color: var(--text);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: auto;
   text-rendering: optimizeLegibility;
 }
 body {
@@ -573,9 +572,9 @@ p {
 }
 .commit {
   position: absolute;
-  height: 50px;
-  width: 178px;
-  gap: 4px;
+  height: 64px;
+  width: 198px;
+  gap: 5px;
   justify-content: flex-start;
   padding: 0;
   text-align: left;
@@ -1007,7 +1006,7 @@ button:disabled {
   background: #e99045;
 }
 .commit.sharedCommit {
-  opacity: 0.62;
+  opacity: 1;
 }
 .commit.sharedCommit:hover,
 .commit.sharedCommit.active {
@@ -1048,7 +1047,7 @@ button:disabled {
   color: var(--accent);
 }
 .commit.alignedCommit {
-  opacity: 0.85;
+  opacity: 1;
 }
 .panelTabs {
   display: flex;
@@ -1217,14 +1216,29 @@ button:disabled {
   color: var(--muted);
 }
 .workView {
-  display: grid;
-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  display: flex;
   min-height: 0;
   min-width: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
   background: var(--panel);
+}
+.workLeft {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: none;
+}
+.workRight {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
 }
 .workView.emptyWork {
   display: grid;
@@ -2372,16 +2386,53 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 0 !important;
+  font-weight: 500;
+  color: var(--text);
 }
-.commitAuthor {
-  font-style: normal;
-  color: var(--muted);
+.commitHash {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: light-dark(#4f46e5, #c4b5fd);
+  padding: 0 !important;
+  flex: none !important;
+}
+.authorTag {
+  display: inline-flex;
+  align-items: center;
+  flex: none !important;
+  padding: 1px 6px !important;
+  border-radius: 4px;
+  background: light-dark(#eef2ff, #2a2d3a);
+  color: light-dark(#374151, #e2e8f0);
   font-size: 10.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 500;
+  line-height: 1.4;
   white-space: nowrap;
-  max-width: 68px;
-  flex: 0 1 auto;
+}
+.commitTime {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: light-dark(#64748b, #9ca3af);
+}
+.badge.base {
+  background: light-dark(#ede9fe, #2f284c);
+  color: light-dark(#5b21b6, #d8ccff);
+  font-weight: 600;
+}
+.badge.ahead,
+.commitTag.extra {
+  background: light-dark(#dcfce7, #143d2b);
+  color: light-dark(#15803d, #7bf0b8);
+  font-weight: 600;
+}
+.badge.behind,
+.commitTag.missing {
+  background: light-dark(#ffedd5, #432810);
+  color: light-dark(#c2410c, #ffc88a);
+  font-weight: 600;
 }
 .commit.filterDim {
   opacity: 0.2 !important;
@@ -2390,49 +2441,78 @@ button:disabled {
   outline: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, var(--card));
 }
-.gitFilterBar {
+.canvasToolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
+  gap: 10px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   flex: none;
   flex-wrap: wrap;
 }
-.filterSearchBox,
-.filterPathBox,
-.filterSelect {
+.toolbarGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toolbarLabel {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ghostSelect {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  transition: background 0.15s;
+}
+.ghostSelect:hover {
+  background: var(--soft);
+}
+.ghostSelect svg {
+  color: var(--accent);
+}
+.ghostSelect select {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+  padding: 2px 2px;
+}
+.toolbarGhostBtn {
+  padding: 4px 8px;
+  font-size: 12px;
+  gap: 4px;
+  color: var(--muted);
+}
+.toolbarGhostBtn:hover {
+  color: var(--text);
+}
+.filterSearchBox {
   display: flex;
   align-items: center;
   gap: 5px;
-  height: 29px;
+  height: 28px;
+  width: 176px;
   padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+  border-radius: 7px;
+  border: 1px solid var(--line);
   background: var(--bg);
   color: var(--muted);
 }
-.filterSearchBox {
-  flex: 1;
-  min-width: 180px;
-  max-width: 320px;
+.filterSearchBox:focus-within {
+  border-color: var(--accent);
 }
-.filterPathBox {
-  width: 155px;
-}
-.filterSearchBox input,
-.filterPathBox input {
+.filterSearchBox input {
   font-size: 12px;
   color: var(--text);
-}
-.filterSelect select {
-  border: none;
-  background: none;
-  color: var(--text);
-  font-size: 12px;
-  outline: none;
-  cursor: pointer;
 }
 .filterMiniBtn {
   padding: 2px;
@@ -2456,15 +2536,59 @@ button:disabled {
   color: var(--muted);
 }
 .settingsDialog {
-  width: min(92vw, 480px);
+  width: min(92vw, 660px);
+  height: min(76vh, 460px);
   max-width: none;
-  padding: 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
-.settingsBody {
+.settingsDialog:not([open]) {
+  display: none;
+}
+.settingsHeader h3 {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.settingsSplit {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 168px 1fr;
+}
+.settingsNav {
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.settingsNav button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  gap: 8px;
+}
+.settingsNav button.chosen {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+.settingsContent {
+  padding: 18px 22px;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 18px;
-  margin: 18px 0 6px;
+}
+.settingsContent h4 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
 }
 .settingRow {
   display: flex;
@@ -2512,6 +2636,57 @@ button:disabled {
 .swatch.chosen {
   outline: 2px solid var(--text);
   outline-offset: 2px;
+}
+.shortcutList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shortcutRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+  font-size: 12.5px;
+}
+.shortcutRow kbd {
+  font:
+    11.5px "SF Mono",
+    ui-monospace,
+    Menlo,
+    monospace;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.aboutText {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.aboutMeta {
+  margin: 0;
+}
+.settingsFooter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.settingsFooter button {
+  padding: 7px 14px;
+}
+.settingsFooter .primary {
+  background: #644ad0;
+  color: white;
+}
+.settingsFooter .primary:hover {
+  background: #7055df;
 }
 .conflictTop {
   border-bottom: 1px solid var(--line);
