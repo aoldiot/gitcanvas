@@ -1351,7 +1351,7 @@ function App() {
           </button>
         </div>
       )}
-      <i />
+      {mode === "canvas" && <i />}
       <div className="toolbarGroup">
         <div className="filterSearchBox">
           <Search size={13} />

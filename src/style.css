@@ -3171,8 +3171,18 @@ section:has(.left):has(.right) .right {
   max-width: calc(58vw - 216px);
 }
 header {
-  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   white-space: nowrap;
+}
+.headerLeft {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.headerRight {
+  flex: 0 0 auto;
+  min-width: 0;
 }
 .headerRight > button {
   flex-shrink: 0;
@@ -3839,19 +3849,35 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+article.history {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.resizerH {
+  height: 5px;
+  flex: none;
+  cursor: row-resize;
+  background: transparent;
+  border-top: 1px solid var(--line);
+  transition: background 0.15s;
+}
+.resizerH:hover {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
 .stDetailSplit {
-  height: 44%;
-  min-height: 200px;
-  border-top: 2px solid var(--line);
+  flex: none;
+  min-height: 160px;
   display: flex;
   overflow: hidden;
   background: var(--panel);
 }
 .stDetailLeft {
-  width: 42%;
-  min-width: 280px;
-  max-width: 520px;
-  border-right: 1px solid var(--line);
+  flex: none;
+  min-width: 220px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3899,10 +3925,10 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
 }
 .stCommitMeta {
   flex: none;
-  border-top: 1px solid var(--line);
   padding: 10px 12px;
   background: var(--bg);
   user-select: text;
+  overflow: auto;
 }
 .stMetaTitle {
   font-size: 13px;
@@ -3937,6 +3963,34 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
 .stDetailRight {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+dialog.stDiffDialog {
+  width: min(1160px, 92vw);
+  max-width: 92vw;
+  height: min(82vh, 820px);
+  max-height: 90vh;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 20px 56px var(--shade);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+dialog.stDiffDialog:not([open]) {
+  display: none;
+}
+dialog.stDiffDialog::backdrop {
+  background: rgba(8, 10, 18, 0.5);
+}
+.stDiffDialogBody {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
