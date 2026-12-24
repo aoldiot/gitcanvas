@@ -105,6 +105,22 @@ try {
   const na2 = cmpTree.nodes.get("0:a2");
   assert.equal(na4.y, nb4.y);
   assert.ok(na1.y < na4.y && na4.y < na2.y);
+
+  // Short-title (1-char) cherry-pick commits with same author+time also align!
+  const shortA = [
+    { oid: "s_a2", title: "2", author: "u", time: 200, parents: "s_a1" },
+    { oid: "s_a1", title: "1", author: "u", time: 100, parents: "" },
+  ];
+  const shortB = [
+    { oid: "s_b1", title: "1", author: "u", time: 100, parents: "" },
+  ];
+  const shortTree = layout([0, 1], [shortA, shortB], {
+    baseIndex: 0,
+    alignMode: "compare",
+  });
+  assert.equal(shortTree.nodes.get("0:s_a1").y, shortTree.nodes.get("1:s_b1").y);
+  assert.ok(shortTree.alignedOids.has("s_a1"));
+  assert.ok(shortTree.alignedOids.has("s_b1"));
   console.log("Git merge, shared history, cherry-pick & compare alignment OK");
 } finally {
   rmSync(cwd, { recursive: true });

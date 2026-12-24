@@ -160,9 +160,12 @@ export default function Board({
     lines = useRef<HTMLDivElement>(null);
   const [ink, setInk] = useState<Graphics>();
   const [hand, setHand] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const panMode = hand || spaceHeld;
 
   const [v, view] = useState<View>({ x: 0, y: 0, z: 1 });
   const [pickedIds, setPickedIds] = useState<Set<string>>(() => new Set());
+  const lastPickedRef = useRef<{ lane: number; oid: string } | null>(null);
   const [batchTarget, setBatchTarget] = useState<string>("");
   const [marquee, setMarquee] = useState<{
     sx: number;
@@ -175,11 +178,31 @@ export default function Board({
     null,
   );
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const isTyping = (t: EventTarget | null) =>
+      t instanceof HTMLElement &&
+      (t.tagName === "INPUT" ||
+        t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" ||
+        t.isContentEditable);
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setPickedIds(new Set());
+      if (e.code === "Space" && !isTyping(e.target)) {
+        e.preventDefault();
+        setSpaceHeld(true);
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpaceHeld(false);
+    };
+    const onBlur = () => setSpaceHeld(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
   // Keep picked commits grouped by source lane (first lane with picks), ordered oldest -> newest
   const pickedInfo = useMemo(() => {
@@ -408,7 +431,7 @@ export default function Board({
   }, []);
   return (
     <div
-      className={"board " + (hand ? "hand" : "selectMode")}
+      className={"board " + (panMode ? "hand" : "selectMode")}
       ref={el}
       onScroll={(e) => {
         if (e.currentTarget.scrollTop || e.currentTarget.scrollLeft) {
@@ -426,7 +449,8 @@ export default function Board({
         const node = (e.target as HTMLElement).closest<HTMLElement>(
           "[data-index]",
         );
-        const i = node && !hand && e.button === 0 ? Number(node.dataset.index) : -1;
+        const i =
+          node && !panMode && e.button === 0 ? Number(node.dataset.index) : -1;
         if (i >= 0 && (e.target as Element).closest(".mergeHandle")) {
           const { clientX: x, clientY: y } = e;
           link({ from: i, to: -1, x, y, sx: x, sy: y });
@@ -444,8 +468,8 @@ export default function Board({
           e.currentTarget.setPointerCapture(e.pointerId);
           return;
         }
-        // Blank canvas: in select/edit mode (!hand) with left click, start marquee box selection
-        if (!hand && e.button === 0) {
+        // Blank canvas: in select/edit mode (!panMode) with left click, start marquee box selection
+        if (!panMode && e.button === 0) {
           const rect = e.currentTarget.getBoundingClientRect();
           const lx = e.clientX - rect.left;
           const ly = e.clientY - rect.top;
@@ -472,20 +496,40 @@ export default function Board({
           const { from, item } = linking;
           if (item) {
             if (Math.hypot(e.clientX - linking.sx, e.clientY - linking.sy) <= 5) {
-              if (e.metaKey || e.ctrlKey || e.shiftKey) {
-                const nodeId = [...tree.nodes.values()].find(
-                  (n) => n.lane === from && n.commit.oid === item.oid,
-                )?.id;
-                if (nodeId) {
-                  setPickedIds((old) => {
-                    const next = new Set(old);
-                    if (next.has(nodeId)) next.delete(nodeId);
-                    else next.add(nodeId);
-                    return next;
-                  });
+              const clickedNode = [...tree.nodes.values()].find(
+                (n) => n.lane === from && n.commit.oid === item.oid,
+              );
+              if (e.shiftKey && clickedNode) {
+                const laneList = [...tree.nodes.values()]
+                  .filter((n) => n.lane === from)
+                  .sort((a, b) => a.y - b.y);
+                const anchor = lastPickedRef.current;
+                const startIdx =
+                  anchor && anchor.lane === from
+                    ? laneList.findIndex((n) => n.commit.oid === anchor.oid)
+                    : -1;
+                const endIdx = laneList.findIndex(
+                  (n) => n.id === clickedNode.id,
+                );
+                if (startIdx >= 0 && endIdx >= 0) {
+                  const lo = Math.min(startIdx, endIdx);
+                  const hi = Math.max(startIdx, endIdx);
+                  setPickedIds(new Set(laneList.slice(lo, hi + 1).map((n) => n.id)));
+                } else {
+                  setPickedIds(new Set([clickedNode.id]));
+                  lastPickedRef.current = { lane: from, oid: item.oid };
                 }
+              } else if ((e.metaKey || e.ctrlKey) && clickedNode) {
+                setPickedIds((old) => {
+                  const next = new Set(old);
+                  if (next.has(clickedNode.id)) next.delete(clickedNode.id);
+                  else next.add(clickedNode.id);
+                  return next;
+                });
+                lastPickedRef.current = { lane: from, oid: item.oid };
               } else {
                 setPickedIds(new Set());
+                lastPickedRef.current = { lane: from, oid: item.oid };
                 select(
                   from,
                   logs[from].findIndex((c) => c.oid === item.oid),
@@ -737,20 +781,17 @@ export default function Board({
                 } as React.CSSProperties
               }
               onPointerDown={(e) => {
-                if (hand || e.button !== 0) return;
+                if (panMode || e.button !== 0) return;
                 e.stopPropagation();
-                const from = logs[selected]?.some((it) => it.oid === c.oid)
-                  ? selected
-                  : lane;
+                const from = lane;
                 const { clientX: x, clientY: y } = e;
                 link({ item: c, from, to: -1, x, y, sx: x, sy: y });
                 el.current!.setPointerCapture(e.pointerId);
               }}
-              onClick={() => {
-                if (hand) return;
-                const i = logs[selected]?.some((item) => item.oid === c.oid)
-                  ? selected
-                  : lane;
+              onClick={(e) => {
+                if (panMode || e.metaKey || e.ctrlKey || e.shiftKey) return;
+                const i = lane;
+                lastPickedRef.current = { lane: i, oid: c.oid };
                 select(
                   i,
                   logs[i].findIndex((item) => item.oid === c.oid),

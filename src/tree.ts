@@ -19,7 +19,8 @@ function sameCommit(a: Commit, b: Commit) {
   if (a.oid === b.oid) return true;
   const ta = normalizeTitle(a.title);
   const tb = normalizeTitle(b.title);
-  return ta.length >= 3 && ta === tb;
+  if (!ta || ta !== tb) return false;
+  return ta.length >= 3 || (a.author === b.author && a.time === b.time);
 }
 
 // Longest Common Subsequence between two commit histories (newest -> oldest).
@@ -94,6 +95,8 @@ function compareLayout(
           const occ = seenTitle.get(norm) ?? 0;
           seenTitle.set(norm, occ + 1);
           key = `t:${norm}#${occ}`;
+        } else if (norm.length >= 1) {
+          key = `s:${norm}:${c.author}:${c.time}`;
         } else {
           key = `o:${c.oid}`;
         }
