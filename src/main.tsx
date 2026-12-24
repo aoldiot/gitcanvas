@@ -43,6 +43,7 @@ import {
   type Edit,
 } from "./Actions";
 import {
+  PushDialog,
   RemoteDialog,
   type RemoteBranch,
   type RemoteInfo,
@@ -97,6 +98,7 @@ function App() {
       branch: RemoteBranch;
       op: "checkout" | "delete";
     } | null>(null),
+    [pushOpen, setPushOpen] = useState(false),
     [conflictReq, setConflictReq] = useState<ConflictRequest | null>(null),
     [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [pair, merging] = useState<Pair | null>(null);
@@ -735,8 +737,8 @@ function App() {
           </button>
           <button
             disabled={busy || !repo}
-            onClick={() => quickRemote("push")}
-            title="推送当前分支到远程 (git push)"
+            onClick={() => setPushOpen(true)}
+            title="预览并推送当前分支到远程 (git push)"
           >
             <ArrowUpFromLine size={15} />
             推送
@@ -1016,7 +1018,7 @@ function App() {
             snapshot={workSnap}
             reloadStatus={() => reloadWork()}
             refreshRepo={(target, message) => load(repo, target, false, message)}
-            pushAfterCommit={() => quickRemote("push")}
+            pushAfterCommit={async () => setPushOpen(true)}
           />
         )}
         {right && mode !== "work" && (
@@ -1462,6 +1464,14 @@ function App() {
           close={() => merging(null)}
           refresh={(success) => load(repo, pair.target.name, success)}
           resolveConflict={(req) => setConflictReq(req)}
+        />
+      )}
+      {pushOpen && repo && (
+        <PushDialog
+          repo={repo}
+          remote={remoteInfo?.remotes[0]?.name ?? "origin"}
+          close={() => setPushOpen(false)}
+          refresh={(target, message) => load(repo, target, false, message)}
         />
       )}
       {conflictReq && (

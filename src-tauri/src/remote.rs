@@ -340,6 +340,220 @@ pub(crate) fn run_remote(
     }
 }
 
+#[derive(Serialize, Debug)]
+pub struct PushPreview {
+    pub branch: String,
+    pub remote: String,
+    pub upstream: String,
+    pub base_oid: String,
+    pub head_oid: String,
+    pub commits: String,
+}
+
+fn check_rev(rev: &str) -> Result<(), String> {
+    if rev.is_empty() || rev.starts_with('-') || rev.contains('\0') {
+        return Err("无效的提交引用".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn preview_push(p: &str, remote: &str) -> Result<PushPreview, String> {
+    let branch = git(p, &["symbolic-ref", "--short", "HEAD"])
+        .map_err(|_| "当前处于 HEAD 分离状态，请先切换到本地分支")?
+        .trim()
+        .to_owned();
+    let head_oid = git(p, &["rev-parse", "HEAD"])?.trim().to_owned();
+    let target_remote = if remote.trim().is_empty() {
+        git(p, &["remote"])
+            .ok()
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_owned()))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "origin".into())
+    } else {
+        remote.trim().to_owned()
+    };
+    let upstream = git(
+        p,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    )
+    .map(|s| s.trim().to_owned())
+    .unwrap_or_default();
+
+    let base_oid = if !upstream.is_empty() {
+        git(p, &["rev-parse", &upstream])
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default()
+    } else {
+        let candidate = format!("refs/remotes/{target_remote}/{branch}");
+        git(p, &["rev-parse", "--verify", &candidate])
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default()
+    };
+
+    let commits = if !base_oid.is_empty() {
+        git(
+            p,
+            &[
+                "log",
+                "--no-show-signature",
+                "--topo-order",
+                "-60",
+                "--format=%H%x00%s%x00%an%x00%at%x00%P",
+                &format!("{base_oid}..{head_oid}"),
+                "--",
+            ],
+        )?
+    } else {
+        git(
+            p,
+            &[
+                "log",
+                "--no-show-signature",
+                "--topo-order",
+                "-60",
+                "--format=%H%x00%s%x00%an%x00%at%x00%P",
+                &head_oid,
+                "--",
+            ],
+        )?
+    };
+
+    Ok(PushPreview {
+        branch,
+        remote: target_remote,
+        upstream,
+        base_oid,
+        head_oid,
+        commits,
+    })
+}
+
+#[tauri::command]
+pub async fn push_preview(path: String, remote: String) -> Result<PushPreview, String> {
+    run_blocking(move || preview_push(&path, &remote)).await
+}
+
+#[tauri::command]
+pub async fn commit_list(path: String, base: String, tip: String) -> Result<String, String> {
+    check_rev(&tip)?;
+    if !base.is_empty() {
+        check_rev(&base)?;
+    }
+    run_blocking(move || {
+        let range = if base.is_empty() {
+            tip
+        } else {
+            format!("{base}..{tip}")
+        };
+        git(
+            &path,
+            &[
+                "log",
+                "--no-show-signature",
+                "--topo-order",
+                "-60",
+                "--format=%H%x00%s%x00%an%x00%at%x00%P",
+                &range,
+                "--",
+            ],
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn commit_files(path: String, oid: String, base: String) -> Result<String, String> {
+    check_rev(&oid)?;
+    if !base.is_empty() {
+        check_rev(&base)?;
+    }
+    run_blocking(move || {
+        if !base.is_empty() {
+            git(
+                &path,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "diff",
+                    "--no-ext-diff",
+                    "--name-status",
+                    &base,
+                    &oid,
+                    "--",
+                ],
+            )
+        } else {
+            git(
+                &path,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "diff-tree",
+                    "--no-commit-id",
+                    "--name-status",
+                    "-r",
+                    "--root",
+                    "-m",
+                    "--first-parent",
+                    &oid,
+                ],
+            )
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn commit_file_diff(
+    path: String,
+    oid: String,
+    base: String,
+    file: String,
+) -> Result<String, String> {
+    check_rev(&oid)?;
+    if !base.is_empty() {
+        check_rev(&base)?;
+    }
+    run_blocking(move || {
+        let out = if !base.is_empty() {
+            git(
+                &path,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "diff",
+                    "--no-ext-diff",
+                    &base,
+                    &oid,
+                    "--",
+                    &file,
+                ],
+            )?
+        } else {
+            git(
+                &path,
+                &[
+                    "-c",
+                    "core.quotePath=false",
+                    "show",
+                    "--no-ext-diff",
+                    "--first-parent",
+                    "--format=",
+                    &oid,
+                    "--",
+                    &file,
+                ],
+            )?
+        };
+        if out.trim().is_empty() {
+            Ok("(无文本差异或二进制文件)".into())
+        } else {
+            Ok(out)
+        }
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn remote_info(path: String) -> Result<RemoteInfo, String> {
     run_blocking(move || inspect_remotes(&path)).await

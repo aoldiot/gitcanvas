@@ -156,6 +156,10 @@ fn main() {
             remote::push_branch,
             remote::remote_info,
             remote::remote_action,
+            remote::push_preview,
+            remote::commit_list,
+            remote::commit_files,
+            remote::commit_file_diff,
             work::work_status,
             work::file_diff,
             work::edit_work

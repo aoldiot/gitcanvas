@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { GitMerge, ArrowRight, X, AlertTriangle, Loader2 } from "lucide-react";
-import type { Branch } from "./data";
+import { GitMerge, X, AlertTriangle, Loader2 } from "lucide-react";
+import { parse, type Branch, type Commit } from "./data";
 import type { ConflictRequest } from "./ConflictMerge";
+import { ReviewPreview } from "./ReviewPreview";
+
 type Plan = {
   current: string;
   head: string;
@@ -12,6 +14,7 @@ type Plan = {
   tree: string;
 };
 export type Pair = { source: Branch; target: Branch };
+
 export function Merge({
   pair,
   repo,
@@ -35,13 +38,15 @@ export function Merge({
   };
   const modal = useRef<HTMLDialogElement>(null);
   const [plan, set] = useState<Plan>(),
+    [commits, setCommits] = useState<Commit[]>([]),
     [error, fail] = useState(""),
     [working, busy] = useState(false);
+
   useEffect(() => {
     const el = modal.current!;
     el.showModal();
     let live = true;
-    if (repo)
+    if (repo) {
       invoke<Plan>("preview_merge", { request })
         .then((p) => {
           if (live) set(p);
@@ -49,13 +54,29 @@ export function Merge({
         .catch((e) => {
           if (live) fail(String(e));
         });
+      invoke<string>("commit_list", {
+        path: repo,
+        base: target.oid,
+        tip: source.oid,
+      })
+        .then((raw) => {
+          if (live) {
+            setCommits(
+              raw ? raw.trimEnd().split("\n").filter(Boolean).map(parse) : [],
+            );
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       live = false;
       el.close();
     };
   }, []);
+
   const allowed =
     plan && (plan.kind === "ff" || plan.kind === "merge") && !error;
+
   async function apply() {
     if (!allowed || working) return;
     busy(true);
@@ -70,71 +91,79 @@ export function Merge({
       busy(false);
     }
   }
+
   return (
     <dialog
       ref={modal}
-      className="mergeDialog"
+      className="reviewDialog"
       onCancel={(e) => {
         e.preventDefault();
         if (!working) close();
       }}
     >
-      <h3>
-        <GitMerge />
-        合并预览
-        <i />
-        <button title="关闭" disabled={working} onClick={close}>
-          <X />
-        </button>
-      </h3>
-      <div className="direction">
-        <div>
-          源分支<strong>{source.name}</strong>
-          <code>{source.oid.slice(0, 8)}</code>
-        </div>
-        <ArrowRight />
-        <div>
-          目标分支<strong>{target.name}</strong>
-          <code>{target.oid.slice(0, 8)}</code>
+      <div className="reviewDialogHead">
+        <h3>
+          <GitMerge size={16} />
+          合并预览：{source.name} → {target.name}
+          <i />
+          <button title="关闭" disabled={working} onClick={close}>
+            <X />
+          </button>
+        </h3>
+        <div className="reviewDialogMeta">
+          {error ? (
+            <span className="reviewAlert">
+              <AlertTriangle size={14} /> {error}
+            </span>
+          ) : !plan ? (
+            <span className="reviewMuted">
+              <Loader2 size={13} className="spin" /> 正在检查工作区与合并冲突…
+            </span>
+          ) : plan.kind === "same" ? (
+            <span>目标分支 {target.name} 已包含 {source.name} 的全部提交，无需合并。</span>
+          ) : plan.kind === "conflict" ? (
+            <span className="reviewAlert">
+              <AlertTriangle size={14} /> 预计存在合并冲突，请点击右下角「打开三栏冲突对比解决」。
+            </span>
+          ) : (
+            <span>
+              {plan.current !== target.name
+                ? `将从 ${plan.current} 切换到 ${target.name}，`
+                : "将在当前分支"}
+              {plan.kind === "ff" ? "快进合并" : "创建合并提交"}，引入{" "}
+              <b>{plan.count}</b> 个提交（完成后不会自动推送远程）。
+            </span>
+          )}
         </div>
       </div>
-      {!repo ? (
-        <p>
-          示例仓库仅演示合并方向。请用右上角的文件夹打开本地 Git
-          仓库，再拖动合并。
-        </p>
-      ) : error ? (
-        <p role="alert">
-          <AlertTriangle /> {error}
-        </p>
-      ) : !plan ? (
-        <p>正在检查工作区与合并冲突…</p>
+
+      {plan && plan.kind !== "same" ? (
+        <ReviewPreview
+          repo={repo}
+          summaryLabel={`${source.name} → ${target.name}`}
+          summaryBase={target.oid}
+          summaryTip={source.oid}
+          summaryFilesRaw={plan.kind === "conflict" ? undefined : plan.files}
+          commits={commits}
+        />
       ) : (
-        <>
-          {plan.kind === "same" ? (
-            <p>目标分支已包含源分支的全部提交，无需合并。</p>
-          ) : plan.kind === "conflict" ? (
-            <p role="alert">
-              预计存在合并冲突，已阻止执行。请先处理以下文件的冲突。
-            </p>
-          ) : (
+        <div className="conflictEmpty">
+          {!plan && !error ? (
             <>
-              <p>
-                {plan.current !== target.name
-                  ? "将从 " + plan.current + " 切换到 " + target.name + "，然后"
-                  : "将在当前分支"}
-                {plan.kind === "ff" ? "快进合并" : "创建合并提交"}，引入{" "}
-                {plan.count} 个提交。完成后停留在 {target.name}，不会推送远程。
-              </p>
-              <h4>目标分支文件变化</h4>
+              <Loader2 size={18} className="spin" />
+              <span>正在分析提交与文件变更…</span>
             </>
+          ) : (
+            <span>无可合并的新提交</span>
           )}
-          {plan.kind !== "same" && (
-            <pre>{plan.files || "没有文件内容变化"}</pre>
-          )}
-        </>
+        </div>
       )}
-      <div className="mergeActions">
+
+      <div className="conflictFooter">
+        <span className="resolveProgress">
+          单击左侧提交查看该提交文件 · 双击右侧文件并排对比代码
+        </span>
+        <i />
         <button disabled={working} onClick={close}>
           {allowed ? "取消" : "关闭"}
         </button>
@@ -146,13 +175,13 @@ export function Merge({
               resolveConflict(request);
             }}
           >
-            <GitMerge />
+            <GitMerge size={14} />
             打开三栏冲突对比解决
           </button>
         )}
         {allowed && (
           <button className="primary" disabled={working} onClick={apply}>
-            {working ? <Loader2 size={14} className="spin" /> : <GitMerge />}
+            {working ? <Loader2 size={14} className="spin" /> : <GitMerge size={14} />}
             {working ? "正在合并…" : "确认合并"}
           </button>
         )}
