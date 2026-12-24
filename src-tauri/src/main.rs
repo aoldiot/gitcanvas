@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod branches;
 mod conflict;
+mod connections;
 mod merge;
 mod remote;
+mod pull;
 mod undo;
 mod work;
 use std::{
@@ -233,6 +235,19 @@ fn main() {
             remote::push_branch,
             remote::remote_info,
             remote::remote_action,
+            connections::probe_repository,
+            connections::clone_repository,
+            connections::list_connections,
+            connections::edit_connection,
+            remote::remote_delta,
+            pull::pull_options,
+            pull::pull_branches,
+            pull::pull_preview,
+            pull::pull_continue,
+            pull::pull_cancel,
+            pull::pull_apply,
+            pull::pull_restore,
+            pull::pull_commits,
             remote::push_preview,
             remote::commit_list,
             remote::commit_files,

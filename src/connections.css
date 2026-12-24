@@ -1,0 +1,198 @@
+.openActions,
+.connectionBar,
+.connectionForm label > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.openActions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.openActions button:last-child {
+  padding: 8px 16px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.openActions button:last-child:hover {
+  color: var(--accent);
+}
+.mergeDialog:has(.connectionForm) {
+  width: 536px;
+  max-height: 92vh;
+  overflow: auto;
+}
+.connectionForm {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.connectionForm label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  padding: 0;
+  border: 0;
+  gap: 6px;
+  background: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.connectionForm label:focus-within {
+  outline: none;
+}
+.connectionForm input,
+.connectionForm select {
+  height: 35px;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.connectionForm input:focus,
+.connectionForm select:focus {
+  outline: 2px solid var(--accent);
+}
+.connectionForm label button,
+.connectionBar button {
+  padding: 8px 10px;
+  background: var(--soft);
+  color: var(--text);
+}
+.connectionForm button:hover {
+  color: var(--accent);
+}
+.connectionForm .mergeActions {
+  margin-top: 0;
+}
+.connectionForm button.danger {
+  color: light-dark(#a93423, #ffa79c);
+}
+.connectionForm button.primary:hover {
+  color: white;
+}
+.connectionForm p,
+.connectionForm pre {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.connectionNotice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+.connectionBar {
+  flex-wrap: wrap;
+}
+.connectionList {
+  display: grid;
+  gap: 4px;
+  overflow: auto;
+  max-height: 35vh;
+}
+.connectionList button {
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  justify-content: flex-start;
+}
+.connectionList button span {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.connectionList small {
+  color: var(--muted);
+  user-select: text;
+}
+.remoteHead button {
+  padding: 4px;
+}
+.nodeMeta.withIncoming {
+  padding-right: 59px;
+}
+.withIncoming .badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.incomingBadge {
+  position: absolute;
+  z-index: 6;
+  width: 52px;
+  height: 19px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--card));
+}
+.incomingBadge:is(:hover, :focus-visible) {
+  z-index: 7;
+  background: var(--accent);
+  color: white;
+}
+.incomingPreview {
+  display: none;
+  position: absolute;
+  top: 24px;
+  right: -5px;
+  width: 174px;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 20px var(--shade);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.incomingBadge:is(:hover, :focus-visible) .incomingPreview {
+  display: grid;
+}
+.incomingPreview > span {
+  display: block;
+  padding: 6px;
+  font-weight: normal;
+  border: 1px dashed var(--accent);
+  background: var(--bg);
+  border-radius: 6px;
+}
+.incomingPreview code {
+  display: block;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+.incomingPreview small {
+  color: var(--muted);
+}
+.commit.introduced span {
+  border-color: #16a37b;
+  box-shadow: 0 0 0 2px #19b98580;
+  background: color-mix(in srgb, #19b985 15%, var(--card));
+}
+
+.connectionForm {
+  padding-top: 8px;
+}
+.connectionEdits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.connectionEdits button {
+  justify-content: center;
+}

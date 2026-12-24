@@ -2656,6 +2656,72 @@ header .projects {
   text-overflow: ellipsis;
 }
 
+.pullDialog { height: min(90vh, 770px); }
+.pullControls {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1.6fr 1.2fr auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px 16px 4px;
+}
+.pullControls label {
+  height: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.pullControls select, .pullControls input, .pullSearch {
+  min-width: 0;
+  height: 32px;
+  padding: 5px 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.pullControls > button { height: 32px; }
+.pullDirection strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pullDirection small, .pullDirection svg { flex: none; }
+.pullSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 0 16px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 8px;
+}
+.pullTabs { display: flex; margin-left: auto; gap: 4px; }
+.pullSearch { width: auto; flex: none; margin: 8px 12px; font-size: 12px; }
+.pullMore { width: 100%; justify-content: center; color: var(--accent); }
+.pullNotice {
+  padding: 20px;
+  overflow: auto;
+  margin: auto;
+  max-width: 100%;
+}
+.pullNotice pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.pullDialog .conflictFooter { flex-wrap: wrap; }
+.pullDialog .reviewFilesHead, .pullDialog .reviewSummaryRow { flex-wrap: wrap; }
+@media (max-width: 800px) {
+  .pullControls { grid-template-columns: 1fr 1fr auto; gap: 6px; }
+  .pullControls label:nth-child(2) { grid-column: span 2; }
+  .pullDirection { flex-wrap: wrap; }
+  .pullDialog .dirHint { display: none; }
+}
+
+.pullDialog .reviewDialogHead { flex: none; max-height: 50vh; overflow: auto; }
+.pullDialog .reviewDialogHead h3 { margin: 0; }
+.pullDialog .pullSearch:focus { outline: 2px solid var(--accent); }
+.pullDialog .reviewAlert { overflow-wrap: anywhere; }
+.pullDialog .pullFailure { max-height: 16vh; overflow: auto; padding: 8px 16px; user-select: text; }
+
 .canvasOptions { position: relative; }
 .canvasOptions summary, .mergeDialog summary { cursor: pointer; }
 .canvasOptions > div {

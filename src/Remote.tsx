@@ -11,7 +11,7 @@ import {
 import { parse, type Commit } from "./data";
 import { ReviewPreview } from "./ReviewPreview";
 
-export type RemoteEntry = { name: string; url: string };
+export type RemoteEntry = { name: string };
 export type RemoteBranch = {
   full: string;
   remote: string;
@@ -23,6 +23,7 @@ export type RemoteBranch = {
 };
 export type RemoteInfo = {
   remotes: RemoteEntry[];
+  tracking: [string, string][];
   branches: RemoteBranch[];
   upstream: string;
   ahead: number;

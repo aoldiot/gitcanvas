@@ -2,6 +2,8 @@ import { useEffect, useState, useRef, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   FolderOpen,
+  Cloud,
+  Download,
   Check,
   GitBranch,
   X,
@@ -426,6 +428,8 @@ export function Projects({
   recent,
   load,
   choose,
+  clone,
+  manageRemotes,
   forget,
   busy,
 }: {
@@ -433,6 +437,8 @@ export function Projects({
   recent: string[];
   load: (p: string) => void;
   choose: () => void;
+  clone: () => void;
+  manageRemotes: () => void;
   forget: (p: string) => void;
   busy: boolean;
 }) {
@@ -477,6 +483,8 @@ export function Projects({
             <FolderOpen />
             打开本地仓库
           </button>
+          <button onClick={() => {toggle(false); clone();}}><Download/>克隆远程仓库</button>
+          {repo && <button onClick={() => {toggle(false); manageRemotes();}}><Cloud/>管理远程仓库</button>}
           <h4>最近项目</h4>
           {recent.length ? (
             recent.map((p) => (

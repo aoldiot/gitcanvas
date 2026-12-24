@@ -27,6 +27,7 @@ export type ConflictFile = {
   theirs_status: string;
 };
 
+export type Resolution = { path: string; side?: string; content: string };
 export type ConflictRequest = {
   path: string;
   source: string;
@@ -131,11 +132,13 @@ export function ConflictMerge({
   close,
   done,
   refresh,
+  pull,
 }: {
   request: ConflictRequest;
   close: () => void;
   done: (message: string) => void;
   refresh: () => Promise<void>;
+  pull?: { files: ConflictFile[]; title: string; resume: (values: Resolution[]) => Promise<void> };
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [files, setFiles] = useState<ConflictFile[]>([]);
@@ -159,7 +162,7 @@ export function ConflictMerge({
     const el = modal.current!;
     el.showModal();
     let live = true;
-    invoke<ConflictFile[]>("conflict_files", { request })
+    (pull ? Promise.resolve(pull.files) : invoke<ConflictFile[]>("conflict_files", { request }))
       .then((list) => {
         if (!live) return;
         setFiles(list);
@@ -250,20 +253,22 @@ export function ConflictMerge({
     setBusy(true);
     setError("");
     try {
-      await invoke("resolve_and_apply", {
-        request,
-        resolutions: files.map((f) => ({
-          path: f.path,
-          side: sides.get(f.path),
-          content: results[f.path] ?? f.merged,
-        })),
-      });
+      const resolutions = files.map((f) => ({
+        path: f.path,
+        side: sides.get(f.path),
+        content: results[f.path] ?? f.merged,
+      }));
+      if (pull) {
+        await pull.resume(resolutions);
+        return;
+      }
+      await invoke("resolve_and_apply", {request, resolutions});
       close();
       done(`冲突已解决并提交到 ${request.target} · 未推送`);
     } catch (e) {
       setReview(false);
       setError(String(e));
-      await refresh();
+      if (!pull) await refresh();
     } finally {
       setBusy(false);
     }
@@ -305,7 +310,7 @@ export function ConflictMerge({
               </button>
             </h3>
             <p className="ideaListSub">
-              {request.id
+              {pull ? pull.title : request.id
                 ? `将提交 ${request.id.slice(0, 7)}（${request.source}）应用到分支 ${request.target}`
                 : `将分支 ${request.source} 合并到分支 ${request.target}`}
             </p>
@@ -313,7 +318,7 @@ export function ConflictMerge({
 
           {error && (
             <OperationError detail={error}
-              message={files.length ? "提交未完成，已保留处理结果。请检查仓库状态后再复核。" : "无法读取冲突文件。"}
+              message={pull ? "继续预演失败，已保留编辑结果。" : files.length ? "提交未完成，已保留处理结果。请检查仓库状态后再复核。" : "无法读取冲突文件。"}
               retry={files.length ? undefined : () => {
                 setLoading(true);
                 setError("");
@@ -331,8 +336,8 @@ export function ConflictMerge({
               <div className="ideaTableWrap">
                 <div className="ideaTableHead">
                   <span>名称</span>
-                  <span>您的更改 ({request.target})</span>
-                  <span>他人的更改 ({request.source})</span>
+                  <span>左侧 ({request.target})</span>
+                  <span>右侧 ({request.source})</span>
                   <span>状态</span>
                 </div>
                 <div className="ideaTableRows">
@@ -427,13 +432,13 @@ export function ConflictMerge({
                   disabled={busy || !files[selectedIdx]}
                   onClick={() => acceptSideInList(selectedIdx, "ours")}
                 >
-                  接受您的更改 (Y)
+                  接受左侧 (Y)
                 </button>
                 <button
                   disabled={busy || !files[selectedIdx]}
                   onClick={() => acceptSideInList(selectedIdx, "theirs")}
                 >
-                  接受他们的 (T)
+                  接受右侧 (T)
                 </button>
                 <button
                   className="primary"
@@ -493,7 +498,7 @@ export function ConflictMerge({
               {busy ? (
                 <>
                   <Loader2 size={14} className="spin" />
-                  正在提交…
+                  {pull ? "正在继续预演…" : "正在提交…"}
                 </>
               ) : (
                 <>
@@ -727,7 +732,8 @@ export function ConflictMerge({
       )}
       {review && current && (
         <Modal title="复核冲突处理结果" busy={busy} close={() => setReview(false)}>
-          <p>{request.source} → {request.target} · 共 {files.length} 个冲突文件。确认后将提交到 {request.target}，不会推送。</p>
+          {pull ? <p>{pull.title} · 确认后继续在临时工作树中预演，最终拉取前不会改变当前分支。</p>
+            : <p>{request.source} → {request.target} · 共 {files.length} 个冲突文件。确认后将提交到 {request.target}，不会推送。</p>}
           <select aria-label="复核文件" className="reviewFile" value={selectedIdx}
             onChange={e => setSelectedIdx(Number(e.target.value))}>
             {files.map((file, i) => (
@@ -742,7 +748,7 @@ export function ConflictMerge({
           <div className="mergeActions">
             <button disabled={busy} onClick={() => setReview(false)}>返回修改</button>
             <button className="primary" disabled={busy} onClick={commitResolved}>
-              {busy ? "正在提交…" : "确认应用并提交"}
+              {pull ? busy ? "正在处理…" : "应用并继续预演" : busy ? "正在提交…" : "确认应用并提交"}
             </button>
           </div>
         </Modal>

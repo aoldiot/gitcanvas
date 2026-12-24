@@ -11,7 +11,6 @@ const REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Serialize, Debug)]
 pub struct RemoteEntry {
     pub name: String,
-    pub url: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -30,6 +29,7 @@ pub struct RemoteInfo {
     pub remotes: Vec<RemoteEntry>,
     pub branches: Vec<RemoteBranch>,
     pub upstream: String,
+    pub tracking: Vec<(String, String)>,
     pub ahead: usize,
     pub behind: usize,
 }
@@ -38,25 +38,32 @@ pub struct RemoteInfo {
 #[serde(rename_all = "lowercase")]
 pub enum RemoteOp {
     Fetch,
-    Pull,
     Checkout,
     Delete,
 }
 
 pub(crate) fn inspect_remotes(p: &str) -> Result<RemoteInfo, String> {
-    let raw_remotes = git(p, &["remote", "-v"]).unwrap_or_default();
-    let mut remotes: Vec<RemoteEntry> = Vec::new();
-    for line in raw_remotes.lines() {
-        let mut parts = line.split_whitespace();
-        if let (Some(name), Some(url)) = (parts.next(), parts.next()) {
-            if !remotes.iter().any(|r| r.name == name) {
-                remotes.push(RemoteEntry {
-                    name: name.to_owned(),
-                    url: url.to_owned(),
-                });
-            }
-        }
-    }
+    let remotes = git(p, &["remote"])?
+        .lines()
+        .map(|name| RemoteEntry { name: name.into() })
+        .collect();
+    let tracking = git(
+        p,
+        &[
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)%00%(upstream)",
+            "refs/heads/",
+        ],
+    )?
+    .lines()
+    .filter_map(|line| {
+        let (local, upstream) = line.split_once('\0')?;
+        Some((
+            local.to_owned(),
+            upstream.strip_prefix("refs/remotes/")?.to_owned(),
+        ))
+    })
+    .collect();
 
     let raw_branches = git(
         p,
@@ -120,6 +127,7 @@ pub(crate) fn inspect_remotes(p: &str) -> Result<RemoteInfo, String> {
 
     Ok(RemoteInfo {
         remotes,
+        tracking,
         branches,
         upstream,
         ahead,
@@ -134,7 +142,7 @@ fn check_name(s: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn config(p: &str, key: &str) -> Result<Option<String>, String> {
+pub(crate) fn config(p: &str, key: &str) -> Result<Option<String>, String> {
     let out = crate::git_output(p, &["config", "--get", key])?;
     match out.status.code() {
         Some(1) => Ok(None),
@@ -289,11 +297,6 @@ pub(crate) fn run_remote(
                 Ok(format!("已获取 {remote} 的更新"))
             }
         }
-        RemoteOp::Pull => {
-            let (current, _) = clean(p)?;
-            git_with_timeout(p, &["pull", "--no-edit", "--no-autostash"], REMOTE_TIMEOUT)?;
-            Ok(format!("已拉取远程更新到 {current}"))
-        }
         RemoteOp::Checkout => {
             clean(p)?;
             check_name(remote, "远程名")?;
@@ -304,8 +307,11 @@ pub(crate) fn run_remote(
                 local.trim()
             };
             check_name(local_name, "本地分支名")?;
-            git(p, &["check-ref-format", &format!("refs/heads/{local_name}")])
-                .map_err(|_| "本地分支名无效")?;
+            git(
+                p,
+                &["check-ref-format", &format!("refs/heads/{local_name}")],
+            )
+            .map_err(|_| "本地分支名无效")?;
             let remote_ref = format!("{remote}/{branch}");
             if git(
                 p,
@@ -318,7 +324,9 @@ pub(crate) fn run_remote(
             )
             .is_ok()
             {
-                return Err(format!("本地分支 {local_name} 已存在，请换一个名称或直接切换。"));
+                return Err(format!(
+                    "本地分支 {local_name} 已存在，请换一个名称或直接切换。"
+                ));
             }
             git(
                 p,
@@ -336,11 +344,7 @@ pub(crate) fn run_remote(
         RemoteOp::Delete => {
             check_name(remote, "远程名")?;
             check_name(branch, "远程分支名")?;
-            git_with_timeout(
-                p,
-                &["push", remote, "--delete", branch],
-                REMOTE_TIMEOUT,
-            )?;
+            git_with_timeout(p, &["push", remote, "--delete", branch], REMOTE_TIMEOUT)?;
             Ok(format!("已删除远程分支 {remote}/{branch}"))
         }
     }
@@ -527,4 +531,75 @@ pub async fn remote_action(
     local: String,
 ) -> Result<String, String> {
     run_blocking(move || run_remote(&path, op, &remote, &branch, &local)).await
+}
+
+#[derive(Serialize)]
+pub struct Delta {
+    pub incoming: usize,
+    pub outgoing: usize,
+    pub base: String,
+    pub commits: String,
+}
+
+pub(crate) fn delta(
+    p: &str,
+    local: &str,
+    tip: &str,
+    skip: usize,
+    limit: usize,
+) -> Result<Delta, String> {
+    for oid in [local, tip] {
+        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|v| v.is_ascii_hexdigit()) {
+            return Err("提交 ID 无效".into());
+        }
+    }
+    let range = format!("{local}...{tip}");
+    let raw = git(p, &["rev-list", "--left-right", "--count", &range, "--"])?;
+    let mut counts = raw
+        .split_whitespace()
+        .filter_map(|v| v.parse::<usize>().ok());
+    let outgoing = counts.next().ok_or("本地提交数量无效")?;
+    let incoming = counts.next().ok_or("远程提交数量无效")?;
+    let base = if limit > 3 {
+        git(p, &["merge-base", local, tip])
+            .map_err(|_| "两个分支没有共同祖先")?
+            .trim()
+            .into()
+    } else {
+        String::new()
+    };
+    let commits = if incoming > skip {
+        git(
+            p,
+            &[
+                "log",
+                "--no-show-signature",
+                "--topo-order",
+                &format!("-{}", limit.clamp(1, 60)),
+                &format!("--skip={skip}"),
+                "--format=%H%x00%s%x00%an%x00%at%x00%P",
+                &format!("{local}..{tip}"),
+                "--",
+            ],
+        )?
+    } else {
+        String::new()
+    };
+    Ok(Delta {
+        incoming,
+        outgoing,
+        base,
+        commits,
+    })
+}
+
+#[tauri::command]
+pub async fn remote_delta(
+    path: String,
+    local: String,
+    tip: String,
+    skip: usize,
+    limit: usize,
+) -> Result<Delta, String> {
+    run_blocking(move || delta(&path, &local, &tip, skip, limit)).await
 }

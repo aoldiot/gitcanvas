@@ -1,3 +1,6 @@
+import { CloneDialog, ConnectionDialog } from "./Connections";
+import { RemoteCompare, useTracking } from "./RemoteCompare";
+import { PullDialog } from "./PullDialog";
 import { each, repositoryReads } from "./repository";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef } from "react";
@@ -26,6 +29,7 @@ import {
   GitMerge,
   GitCompareArrows,
   Cloud,
+  Settings2,
   ArrowDownToLine,
   ArrowUpFromLine,
   FileDiff,
@@ -68,6 +72,7 @@ import {
   type Commit,
 } from "./data";
 import "./style.css";
+import "./connections.css";
 
 function restore(repo: string, rows: Branch[]) {
   const names: string[] = JSON.parse(
@@ -89,8 +94,18 @@ const reads = repositoryReads(
 );
 
 function App() {
+  const [pullOpen, setPullOpen] = useState<{initial?:{remote:string;name:string;cached?:string}}>();
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [comparison, setComparison] = useState<{local:Branch;remote:RemoteBranch}>();
+  const [introduced, setIntroduced] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!introduced.size) return;
+    const timer=setTimeout(()=>setIntroduced(new Set()),5500);
+    return ()=>clearTimeout(timer);
+  }, [introduced]);
   const remoteBusy = useRef(false);
-  const [remoteError, setRemoteError] = useState<{op: "pull" | "push" | "fetch"; detail: string}>();
+  const [remoteError, setRemoteError] = useState<{op: "push" | "fetch"; detail: string; remote?:string}>();
   const [pushChoices, setPushChoices] = useState<PushTarget[]>([]);
   const generation = useRef(0);
   const workRequest = useRef(0);
@@ -196,6 +211,8 @@ function App() {
     [notice, say] = useState(""),
     [busy, B] = useState(false),
     [busyText, setBusyText] = useState("");
+  const incoming = useTracking(repo, remoteInfo, rows, order);
+  const current = rows.find(row=>row.head);
   const b = rows[selected],
     c = outsideLog ?? log[idx];
   async function load(
@@ -249,6 +266,7 @@ function App() {
       activeRepo.current = p;
       ++workRequest.current;
       ++remoteRequest.current;
+      setIntroduced(new Set());
       setPushPreview(undefined);
       setPushChoices([]);
       setRemoteInfo(null);
@@ -374,7 +392,7 @@ function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [repo, busy, undoInfo, rows]);
-  async function quickRemote(op: "fetch" | "pull" | "push", choice?: PushTarget) {
+  async function quickRemote(op: "fetch" | "push", choice?: PushTarget, fetchName?:string) {
     if (activeRepo.current !== repo) return;
     if (!repo || busy || remoteBusy.current) {
       if (!repo) say("请先打开本地仓库");
@@ -385,9 +403,7 @@ function App() {
     setBusyText(
       op === "fetch"
         ? "正在获取远程分支更新…"
-        : op === "pull"
-          ? `正在拉取 ${remoteInfo?.upstream || "当前上游"}…`
-          : choice ? `正在推送到 ${choice.remote}/${choice.destination}…` : "正在检查推送目标…",
+        : choice ? `正在推送到 ${choice.remote}/${choice.destination}…` : "正在检查推送目标…",
     );
     try {
       const target = choice;
@@ -404,7 +420,7 @@ function App() {
       const msg = target ? await invoke<string>("push_branch", {path:repo,target}) : await invoke<string>("remote_action", {
         path: repo,
         op,
-        remote: remoteInfo?.remotes[0]?.name ?? "origin",
+        remote: fetchName ?? remoteInfo?.remotes[0]?.name ?? "origin",
         branch: "",
         local: "",
       });
@@ -412,7 +428,7 @@ function App() {
     } catch (e) {
       if (activeRepo.current !== repo) return;
       await load(repo, rows.find(r => r.head)?.name);
-      if (activeRepo.current === repo) setRemoteError({ op, detail: String(e) });
+      if (activeRepo.current === repo) setRemoteError({ op, detail: String(e), remote:fetchName });
     } finally {
       remoteBusy.current = false;
       B(false);
@@ -521,6 +537,19 @@ function App() {
       y: e.clientY,
       items: [
         {
+          label:"拉取到当前分支…",icon:<ArrowDownToLine size={14}/>,disabled:busy||!current,
+          onClick:()=>setPullOpen({initial:rb}),
+        },
+        {
+          label:"合并到当前分支…",icon:<GitMerge size={14}/>,disabled:busy||!current,
+          onClick:()=>setPullOpen({initial:{remote:rb.remote,name:rb.name,cached:rb.oid}}),
+        },
+        {
+          label:"与当前分支比较",icon:<GitCompareArrows size={14}/>,disabled:busy||!current,
+          onClick:()=>current&&setComparison({local:current,remote:rb}),
+        },
+        {divider:true},
+        {
           label: "检出为本地分支",
           icon: <GitBranchPlus size={14} />,
           disabled: busy,
@@ -530,7 +559,12 @@ function App() {
           label: "获取远程更新 (Fetch)",
           icon: <Download size={14} />,
           disabled: busy,
-          onClick: () => quickRemote("fetch"),
+          onClick: () => quickRemote("fetch", undefined, rb.remote),
+        },
+        {
+          label: "复制分支名称",
+          icon: <Copy size={14}/>,
+          onClick: () => navigator.clipboard.writeText(rb.full).then(()=>say("已复制 "+rb.full)).catch(()=>say("无法访问剪贴板")),
         },
         { divider: true },
         {
@@ -830,6 +864,8 @@ function App() {
             repo={repo}
             recent={recent}
             choose={choose}
+            clone={()=>setCloneOpen(true)}
+            manageRemotes={()=>setConnectionsOpen(true)}
             load={(p) => load(p)}
             forget={(p) => remember((old) => old.filter((v) => v !== p))}
             busy={busy}
@@ -888,8 +924,8 @@ function App() {
           </button>
           <button
             disabled={busy || !repo}
-            onClick={() => quickRemote("pull")}
-            title={`拉取 ${remoteInfo?.upstream || "当前上游"} 到 ${rows.find(r => r.head)?.name || "当前分支"} (git pull)`}
+            onClick={() => setPullOpen({})}
+            title={`预览并拉取 ${remoteInfo?.upstream || "当前上游"} 到 ${rows.find(r => r.head)?.name || "当前分支"} (git pull)`}
           >
             <ArrowDownToLine size={15} />
             拉取
@@ -1049,6 +1085,7 @@ function App() {
                     <h4 className="remoteHead">
                       远程分支 <i />
                       {remoteInfo?.branches.length ?? 0}
+                      <button title="管理远程仓库" disabled={busy} onClick={()=>setConnectionsOpen(true)}><Settings2 size={14}/></button>
                       <button
                         disabled={busy}
                         title="获取远程分支更新"
@@ -1069,6 +1106,8 @@ function App() {
                         >
                           <button
                             className="branch"
+                            disabled={busy||!current}
+                            onClick={()=>current&&setComparison({local:current,remote:rb})}
                             title={
                               rb.full +
                               " · " +
@@ -1145,18 +1184,28 @@ function App() {
               }}
               compare={compare}
               diff={diff}
+              incoming={incoming}
+              introduced={introduced}
+              onIncoming={(local,remote)=>{
+                if(busy)return;
+                if(local.head)setPullOpen({initial:remote});
+                else setComparison({local,remote});
+              }}
               onBranchContext={openBranchMenu}
               onCommitContext={openCommitMenu}
             />
           ) : (
             <div className="emptyRepo">
               <Box size={36} />
-              <h2>打开本地 Git 仓库</h2>
+              <h2>打开 Git 仓库</h2>
               <p>选择已有提交的本地仓库，在画布上对比分支、挑选提交或合并改动。</p>
+              <div className="openActions">
               <button className="primary" onClick={choose}>
                 <FolderOpen size={15} />
                 打开本地仓库
               </button>
+              <button onClick={()=>setCloneOpen(true)}><Download/>克隆远程仓库</button>
+              </div>
               {recent.length > 0 && (
                 <div className="emptyRecent">
                   <h4>最近项目</h4>
@@ -1599,17 +1648,15 @@ function App() {
         </Modal>
       )}
       {remoteError && (
-        <Modal title={{push: "推送未完成", pull: "拉取未完成", fetch: "获取未完成"}[remoteError.op]}
+        <Modal title={{push: "推送未完成", fetch: "获取未完成"}[remoteError.op]}
           busy={busy} close={() => setRemoteError(undefined)}>
-          <p role="alert">{remoteError.op === "pull"
-            ? "请检查工作区是否存在冲突，确认上游和当前分支后再拉取。"
-            : "请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。"} </p>
+          <p role="alert">请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。</p>
           <details><summary>Git 详情</summary><pre>{remoteError.detail}</pre></details>
           <div className="mergeActions">
             <button onClick={() => setRemoteError(undefined)}>关闭</button>
             <button disabled={busy} onClick={() => {
               setRemoteError(undefined);
-              void quickRemote(remoteError.op);
+              void quickRemote(remoteError.op, undefined, remoteError.remote);
             }}>{remoteError.op === "push" ? "重新预览" : "重试"}</button>
           </div>
         </Modal>
@@ -1663,6 +1710,38 @@ function App() {
           close={() => merging(null)}
           refresh={(success) => load(repo, pair.target.name, success)}
           resolveConflict={(req) => setConflictReq(req)}
+        />
+      )}
+      {cloneOpen && <CloneDialog close={()=>setCloneOpen(false)} opened={p=>{
+        setCloneOpen(false);
+        void load(p,undefined,false,"已克隆并打开仓库");
+      }}/>}
+      {connectionsOpen && repo && <ConnectionDialog repo={repo} close={()=>setConnectionsOpen(false)}
+        refresh={async()=>{await Promise.all([reloadRemote(repo),reloadUndo(repo)])}}
+        fetchRemote={name=>quickRemote("fetch",undefined,name)}/>}
+      {comparison && repo && <RemoteCompare repo={repo} local={comparison.local} remote={comparison.remote}
+        close={()=>setComparison(undefined)} pull={()=>{
+          setComparison(undefined);setPullOpen({initial:comparison.remote});
+        }}/>}
+      {pullOpen && repo && (
+        <PullDialog key={repo} repo={repo} initial={pullOpen.initial}
+          close={() => {
+            setPullOpen(undefined);
+            void reloadRemote(repo);
+            void reloadUndo(repo);
+          }}
+          refresh={() => load(repo, rows.find(r => r.head)?.name)}
+          done={(target, message, focusTip, ids) => {
+            setPullOpen(undefined);
+            void load(repo, target, false, message, (fresh) => {
+              const head=fresh.find(row=>row.head && row.name===target);
+              if (head && ids.length) setIntroduced(new Set([...ids,head.oid]));
+              if (focusTip) {
+                M("canvas");
+                locate(n => n + 1);
+              }
+            });
+          }}
         />
       )}
       {pushPreview && repo && (

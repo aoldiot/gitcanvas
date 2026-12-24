@@ -54,6 +54,8 @@ export async function each<T>(
   await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
 }
 
+export const readRepository = reader(4);
+
 export function repositoryReads(
   history: (path: string, oid: string) => Promise<Commit[]>,
   compare: (
@@ -62,7 +64,7 @@ export function repositoryReads(
     target: string,
   ) => Promise<[number, number]>,
 ) {
-  const run = reader(4);
+  const run = readRepository;
   const logs = cache<Commit[]>(128);
   const counts = cache<[number, number]>(2048);
   return {

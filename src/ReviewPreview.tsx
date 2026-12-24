@@ -41,6 +41,7 @@ export function ReviewPreview({
   summaryTip,
   summaryFilesRaw,
   commits,
+  pull,
 }: {
   repo: string;
   summaryLabel: string;
@@ -48,9 +49,14 @@ export function ReviewPreview({
   summaryTip: string;
   summaryFilesRaw?: string;
   commits: Commit[];
+  pull?: { total: number; more: () => void; loading: boolean; conflicts: string[] };
 }) {
   // null means summary header row (all changes); string means specific commit OID
   const [selectedOid, setSelectedOid] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [filesError, setFilesError] = useState("");
+  const shown = commits.filter(c => [c.title, c.author, c.oid].some(v => v.toLowerCase().includes(query.toLowerCase())));
   const [files, setFiles] = useState<FileChange[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set());
@@ -65,6 +71,7 @@ export function ReviewPreview({
   useEffect(() => {
     let live = true;
     if (!repo) return;
+    setFilesError("");
     if (selectedOid === null && summaryFilesRaw !== undefined) {
       setFiles(parseNameStatus(summaryFilesRaw));
       setFilesLoading(false);
@@ -81,8 +88,8 @@ export function ReviewPreview({
       .then((raw) => {
         if (live) setFiles(parseNameStatus(raw));
       })
-      .catch(() => {
-        if (live) setFiles([]);
+      .catch((e) => {
+        if (live) { setFiles([]); setFilesError(String(e)); }
       })
       .finally(() => {
         if (live) setFilesLoading(false);
@@ -95,13 +102,14 @@ export function ReviewPreview({
   const grouped = useMemo(() => {
     const map = new Map<string, FileChange[]>();
     for (const f of files) {
+      if (!f.path.toLowerCase().includes(filter.toLowerCase())) continue;
       const { dir } = splitPath(f.path);
       const list = map.get(dir) ?? [];
       list.push(f);
       map.set(dir, list);
     }
     return [...map.entries()];
-  }, [files]);
+  }, [files, filter]);
 
   function openDiff(filePath: string) {
     if (!repo) return;
@@ -132,11 +140,12 @@ export function ReviewPreview({
             onClick={() => setSelectedOid(null)}
           >
             <span>{summaryLabel}</span>
-            <small className="badge synced">{commits.length} 个提交</small>
+            <small className="badge synced">{pull?.total ?? commits.length} 个提交</small>
           </button>
+          {pull && <input className="pullSearch" aria-label="搜索提交" placeholder="搜索已加载的提交、作者或 ID" value={query} onChange={e=>setQuery(e.target.value)} />}
           <div className="reviewCommitList">
-            {commits.length ? (
-              commits.map((c) => (
+            {shown.length ? (
+              shown.map((c) => (
                 <button
                   key={c.oid}
                   className={
@@ -152,8 +161,11 @@ export function ReviewPreview({
                 </button>
               ))
             ) : (
-              <p className="emptyDiff">暂无待包含的提交</p>
+              <p className="emptyDiff">{query ? "已加载的提交中没有匹配项" : "暂无待包含的提交"}</p>
             )}
+            {pull && commits.length < pull.total && <button className="pullMore" disabled={pull.loading} onClick={pull.more}>
+              {pull.loading ? "正在加载…" : `继续加载 · ${commits.length} / ${pull.total}`}
+            </button>}
           </div>
         </div>
 
@@ -167,13 +179,14 @@ export function ReviewPreview({
             </span>
             <small className="dirHint">双击文件并排对比</small>
           </div>
+          {pull && <input className="pullSearch" aria-label="搜索文件" placeholder="搜索文件路径" value={filter} onChange={e=>setFilter(e.target.value)} />}
           <div className="reviewFilesTree">
             {filesLoading ? (
               <div className="reviewLoading">
                 <Loader2 size={15} className="spin" />
                 <span>正在加载变更文件…</span>
               </div>
-            ) : grouped.length ? (
+            ) : filesError ? <p className="emptyDiff" role="alert">读取文件失败 · {filesError}</p> : grouped.length ? (
               grouped.map(([dir, list]) => {
                 const collapsed = collapsedDirs.has(dir);
                 return (
@@ -219,6 +232,7 @@ export function ReviewPreview({
                             </code>
                             <FileCode2 size={13} />
                             <span>{name}</span>
+                            {pull?.conflicts.includes(f.path) && <small className="reviewAlert">冲突</small>}
                           </button>
                         );
                       })}
@@ -226,7 +240,7 @@ export function ReviewPreview({
                 );
               })
             ) : (
-              <p className="emptyDiff">没有文件变更</p>
+              <p className="emptyDiff">{filter ? "没有匹配文件" : "没有文件变更"}</p>
             )}
           </div>
         </div>

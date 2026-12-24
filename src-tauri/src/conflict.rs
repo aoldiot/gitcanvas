@@ -22,7 +22,7 @@ pub struct ConflictFile {
     pub theirs_status: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct FileResolution {
     pub path: String,
     pub side: Option<String>,
@@ -41,9 +41,9 @@ pub struct ConflictRequest {
 }
 
 type Stages = [Option<(String, String)>; 3];
-type Conflicts = std::collections::BTreeMap<String, Stages>;
+pub(crate) type Conflicts = std::collections::BTreeMap<String, Stages>;
 
-fn stages(bytes: &[u8], preview: bool) -> Result<Conflicts, String> {
+pub(crate) fn stages(bytes: &[u8], preview: bool) -> Result<Conflicts, String> {
     let mut files = Conflicts::new();
     let mut rows = bytes.split(|b| *b == 0);
     if preview {
@@ -177,7 +177,7 @@ fn contents(p: &str, file: &str, st: &Stages) -> Result<Option<[String; 3]>, Str
     Ok(Some(text))
 }
 
-fn scratch() -> Result<std::path::PathBuf, String> {
+pub(crate) fn scratch() -> Result<std::path::PathBuf, String> {
     let id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -228,9 +228,13 @@ fn markers(p: &str, base: &str, ours: &str, theirs: &str) -> Result<String, Stri
 }
 
 pub(crate) fn inspect_conflicts(r: &ConflictRequest) -> Result<Vec<ConflictFile>, String> {
+    describe(&r.path, &preview(r)?)
+}
+
+pub(crate) fn describe(p: &str, conflicts: &Conflicts) -> Result<Vec<ConflictFile>, String> {
     let mut files = vec![];
-    for (path, st) in preview(r)? {
-        let data = contents(&r.path, &path, &st)?;
+    for (path, st) in conflicts {
+        let data = contents(p, path, st)?;
         let choose_side = data.is_none()
             || st[1].is_none()
             || st[2].is_none()
@@ -239,7 +243,7 @@ pub(crate) fn inspect_conflicts(r: &ConflictRequest) -> Result<Vec<ConflictFile>
         let merged = if choose_side {
             String::new()
         } else {
-            markers(&r.path, &base, &ours, &theirs)?
+            markers(p, &base, &ours, &theirs)?
         };
         let label = |i: usize| {
             if st[i].is_none() {
@@ -253,7 +257,7 @@ pub(crate) fn inspect_conflicts(r: &ConflictRequest) -> Result<Vec<ConflictFile>
             }
         };
         files.push(ConflictFile {
-            path,
+            path: path.clone(),
             base,
             ours,
             theirs,
@@ -323,6 +327,31 @@ fn resolve_in(
     if r.id.is_none() && git(w, &["rev-parse", "MERGE_HEAD"])?.trim() != r.from {
         return Err("合并来源已变化".into());
     }
+    resolve_index(w, dir, files, resolutions)?;
+    let tree = git(w, &["write-tree"])?;
+    git(w, &["commit", "-m", msg.trim()])?;
+    let parents = git(w, &["show", "-s", "--format=%P", "HEAD"])?;
+    let expected = if r.id.is_some() {
+        r.to.clone()
+    } else {
+        format!("{} {}", r.to, r.from)
+    };
+    if parents.trim() != expected || git(w, &["rev-parse", "HEAD^{tree}"])? != tree {
+        return Err("提交结果与确认的内容不一致，未更新目标分支".into());
+    }
+    Ok(git(w, &["rev-parse", "HEAD"])?.trim().into())
+}
+
+pub(crate) fn resolve_index(
+    w: &str,
+    dir: &Path,
+    files: &Conflicts,
+    resolutions: &[FileResolution],
+) -> Result<(), String> {
+    let paths: std::collections::BTreeSet<_> = resolutions.iter().map(|v| &v.path).collect();
+    if paths.len() != resolutions.len() || !paths.into_iter().eq(files.keys()) {
+        return Err("冲突文件重复、缺失或不在清单中".into());
+    }
     for res in resolutions {
         let st = &files[&res.path];
         let entry = match res.side.as_deref() {
@@ -363,18 +392,7 @@ fn resolve_in(
             git(w, &["--literal-pathspecs", "rm", "-f", "--", f])?;
         }
     }
-    let tree = git(w, &["write-tree"])?;
-    git(w, &["commit", "-m", msg.trim()])?;
-    let parents = git(w, &["show", "-s", "--format=%P", "HEAD"])?;
-    let expected = if r.id.is_some() {
-        r.to.clone()
-    } else {
-        format!("{} {}", r.to, r.from)
-    };
-    if parents.trim() != expected || git(w, &["rev-parse", "HEAD^{tree}"])? != tree {
-        return Err("提交结果与确认的内容不一致，未更新目标分支".into());
-    }
-    Ok(git(w, &["rev-parse", "HEAD"])?.trim().into())
+    Ok(())
 }
 
 pub(crate) fn apply_resolutions(

@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import type { Incoming } from "./RemoteCompare";
+import type { RemoteBranch } from "./Remote";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { Application, Graphics } from "pixi.js";
 import {
   GitBranch,
@@ -43,6 +45,7 @@ export default function Board({
   setBase,
   compare,
   diff,
+  incoming, introduced, onIncoming,
   onBranchContext,
   onCommitContext,
 }: {
@@ -68,6 +71,9 @@ export default function Board({
   setBase: (name: string) => void;
   compare: Record<string, BranchStatus>;
   diff: BranchDiff | null;
+  incoming: Map<number,Incoming>;
+  introduced: Set<string>;
+  onIncoming: (local:Branch,remote:RemoteBranch)=>void;
   onBranchContext?: (e: React.MouseEvent, branchIndex: number) => void;
   onCommitContext?: (e: React.MouseEvent, branchIndex: number, commit: Commit) => void;
 }) {
@@ -717,9 +723,11 @@ export default function Board({
           const stickyTop = (62 - v.y) / v.z;
           const effectiveTop = Math.max(hy, stickyTop);
           const isSticky = effectiveTop > hy + 2;
+          const pending=incoming.get(i);
+          const left=dragX?.lane === i ? dragX.x : k * pitch;
           return (
+            <Fragment key={rows[i].name}>
             <button
-              key={rows[i].name}
               data-index={i}
               title={rows[i].name + " · 左键查看差异，右键管理分支，拖动调整顺序"}
               onContextMenu={(e) => {
@@ -742,7 +750,7 @@ export default function Board({
               }
               style={
                 {
-                  left: dragX?.lane === i ? dragX.x : k * pitch,
+                  left,
                   top: effectiveTop,
                   zIndex: dragX?.lane === i ? 5 : isSticky ? 4 : 2,
                   "--c": colors[i % 5],
@@ -762,7 +770,7 @@ export default function Board({
                   <GitMerge size={15} />
                 </div>
               </strong>
-              <div className="nodeMeta">
+              <div className={pending?"nodeMeta withIncoming":"nodeMeta"}>
                 {isBase ? (
                   <span className="badge base">
                     <Flag size={10} />
@@ -784,6 +792,19 @@ export default function Board({
                 )}
               </div>
             </button>
+            {pending && <button className="incomingBadge"
+              style={{left:left+116,top:effectiveTop+35}}
+              onPointerDown={e=>e.stopPropagation()}
+              onClick={()=>onIncoming(rows[i],pending.remote)}
+              aria-label={`${rows[i].name} 落后 ${pending.remote.full} ${pending.count} 个提交，${rows[i].head?"拉取预览":"比较分支"}`}>
+              ↓{pending.count>999?"999+":pending.count}
+              <span className="incomingPreview">
+                <strong>{pending.remote.full} · 待拉取 {pending.count}</strong>
+                {pending.items.map(c=><span key={c.oid}><code>{c.oid.slice(0,7)}</code>{c.title}</span>)}
+                <small>{rows[i].head?"点击预览拉取":"点击比较，切换到此分支后可拉取"}</small>
+              </span>
+            </button>}
+            </Fragment>
           );
         })}
         {[...tree.nodes.values()].map(({ id, commit: c, lane, x, y }) => {
@@ -827,6 +848,7 @@ export default function Board({
               }
               className={
                 "commit " +
+                (introduced.has(c.oid) ? "introduced " : "") +
                 (pickedIds.has(id) ? "picked " : "") +
                 (isAligned ? "alignedCommit " : "") +
                 (isExtra ? "extraCommit " : "") +
