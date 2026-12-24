@@ -881,8 +881,11 @@ export default function Board({
               <span>
                 <span className="commitTitle">{c.title}</span>
                 <code>
+                  <span className="commitAvatar">
+                    {Array.from(c.author.replace(/\s+/g, ""))[0]?.toUpperCase() || "?"}
+                  </span>
+                  <span className="commitAuthorName">{c.author}</span>
                   <span className="commitHash">{c.oid.slice(0, 7)}</span>
-                  <span className="authorTag">{c.author}</span>
                   {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
                   {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
                 </code>

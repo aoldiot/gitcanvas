@@ -2688,6 +2688,284 @@ button:disabled {
 .settingsFooter .primary:hover {
   background: #7055df;
 }
+.commitAvatar {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex: none !important;
+  padding: 0 !important;
+  background: light-dark(#e8e4ff, #2d2d39);
+  color: light-dark(#5b21b6, #a799ff);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.commitAuthorName {
+  font-size: 11px;
+  font-weight: 500;
+  color: light-dark(#334155, #e2e8f0);
+  white-space: nowrap;
+  flex: none !important;
+  padding: 0 !important;
+}
+.syncIcon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  flex: none !important;
+  padding: 0 !important;
+}
+.syncIcon.pull {
+  background: light-dark(#ffedd5, #432810);
+  color: light-dark(#c2410c, #ffc88a);
+}
+.syncIcon.push {
+  background: light-dark(#dcfce7, #143d2b);
+  color: light-dark(#15803d, #7bf0b8);
+}
+.workGroupActions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.cSelect {
+  position: relative;
+}
+.cSelectBtn {
+  height: 28px;
+  padding: 0 8px;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text);
+  border-radius: 7px;
+  background: transparent;
+}
+.cSelectBtn:hover,
+.cSelectBtn.open {
+  background: var(--soft);
+}
+.cSelectBtn.activeFilter {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.cSelectBtn svg:first-child {
+  color: var(--accent);
+}
+.cSelectPrefix {
+  color: var(--muted);
+}
+.cSelectVal {
+  font-weight: 500;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cSelectCaret {
+  color: var(--muted);
+}
+.cSelectMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 150px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: 0 12px 28px var(--shade);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cSelectMenu button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 6px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.cSelectMenu button.selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.datePop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 268px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: 0 12px 28px var(--shade);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.datePresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.datePresets button {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.datePresets button.chosen {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.dateCustom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dateCustom label {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  justify-content: space-between;
+}
+.dateCustom input[type="date"] {
+  width: auto;
+  color: var(--text);
+  font-size: 11.5px;
+}
+.dateActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dateActions button {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+.dateActions .primary {
+  background: #644ad0;
+  color: white;
+}
+.history {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+.gitLogTable {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0;
+}
+.gitLogRow {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 92px 92px 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  height: 32px;
+  border-radius: 0;
+  text-align: left;
+  font-size: 12.5px;
+}
+.gitLogRow:hover {
+  background: var(--soft);
+}
+.gitLogRow.current {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.glAuthor {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.glTime {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.glGraph {
+  position: relative;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+.glDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  z-index: 1;
+}
+.glLineTop,
+.glLineBot {
+  position: absolute;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.glLineTop {
+  top: 0;
+  height: 16px;
+}
+.glLineBot {
+  bottom: 0;
+  height: 16px;
+}
+.glTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.glRefs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.glRef {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.glRef.head {
+  background: light-dark(#ede9fe, #2f284c);
+  color: light-dark(#5b21b6, #d8ccff);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.glRef.local {
+  background: light-dark(#dcfce7, #143d2b);
+  color: light-dark(#15803d, #7bf0b8);
+}
+.glRef.remote {
+  background: var(--soft);
+  color: var(--muted);
+}
 .conflictTop {
   border-bottom: 1px solid var(--line);
   background: var(--panel);

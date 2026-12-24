@@ -257,3 +257,57 @@ pub async fn edit_branch(
 ) -> Result<(), String> {
     run_blocking(move || run(&path, op, &name, &oid, &new, &base)).await
 }
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct BranchTrack {
+    pub name: String,
+    pub upstream: String,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+fn parse_track(track: &str) -> (usize, usize) {
+    let mut ahead = 0usize;
+    let mut behind = 0usize;
+    let inner = track.trim().trim_start_matches('[').trim_end_matches(']');
+    for part in inner.split(',') {
+        let p = part.trim();
+        if let Some(rest) = p.strip_prefix("ahead ") {
+            ahead = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = p.strip_prefix("behind ") {
+            behind = rest.trim().parse().unwrap_or(0);
+        }
+    }
+    (ahead, behind)
+}
+
+pub(crate) fn list_tracking(p: &str) -> Result<Vec<BranchTrack>, String> {
+    let raw = git(
+        p,
+        &[
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)%00%(upstream:short)%00%(upstream:track)",
+            "refs/heads/",
+        ],
+    )?;
+    let mut out = Vec::new();
+    for line in raw.lines().filter(|l| !l.is_empty()) {
+        let mut parts = line.split('\0');
+        let name = parts.next().unwrap_or("").to_owned();
+        let upstream = parts.next().unwrap_or("").to_owned();
+        let track = parts.next().unwrap_or("");
+        let (ahead, behind) = parse_track(track);
+        out.push(BranchTrack {
+            name,
+            upstream,
+            ahead,
+            behind,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn branch_tracking(path: String) -> Result<Vec<BranchTrack>, String> {
+    run_blocking(move || list_tracking(&path)).await
+}

@@ -233,6 +233,7 @@ fn main() {
             conflict::conflict_files,
             conflict::resolve_and_apply,
             branches::edit_branch,
+            branches::branch_tracking,
             remote::push_targets,
             remote::push_branch,
             remote::remote_info,

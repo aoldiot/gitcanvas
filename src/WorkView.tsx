@@ -96,6 +96,39 @@ export function WorkView({
   const [diffLoading, setDiffLoading] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
+  const [checkedUnstaged, setCheckedUnstaged] = useState<Set<string>>(() => new Set());
+  const [checkedStaged, setCheckedStaged] = useState<Set<string>>(() => new Set());
+  const [confirmBatchDiscard, setConfirmBatchDiscard] = useState(false);
+
+  async function runBatchFiles(
+    op: "stage" | "unstage" | "discard",
+    paths: string[],
+  ) {
+    if (!snapshot || busy || !repo || !paths.length) return;
+    setBusy(true);
+    setError("");
+    setConfirmBatchDiscard(false);
+    try {
+      let cur = snapshot;
+      for (const file of paths) {
+        await invoke("edit_work", {
+          path: repo,
+          expected: cur,
+          op,
+          value: file,
+        });
+        cur = await invoke<WorkSnapshot>("work_status", { path: repo });
+      }
+      if (op === "stage" || op === "discard") setCheckedUnstaged(new Set());
+      if (op === "unstage") setCheckedStaged(new Set());
+      await reloadStatus();
+    } catch (e) {
+      setError(String(e));
+      await reloadStatus();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const items = useMemo(
     () => workFiles(snapshot?.files || ""),
@@ -273,29 +306,113 @@ export function WorkView({
         {items.length ? (
           [false, true].map((side) => {
             const group = side ? stagedItems : unstagedItems;
+            const checked = side ? checkedStaged : checkedUnstaged;
+            const setChecked = side ? setCheckedStaged : setCheckedUnstaged;
+            const validChecked = group
+              .map((g) => g.path)
+              .filter((p) => checked.has(p));
+            const allChecked =
+              group.length > 0 && validChecked.length === group.length;
             return (
               <div key={String(side)} className="workGroup">
                 <div className="workGroupHead">
-                  <h4>
-                    {side ? "已暂存" : "未暂存"} ({group.length})
-                  </h4>
-                  <button
-                    disabled={busy || !group.length}
-                    onClick={() => run(side ? "unstageall" : "stageall")}
-                  >
-                    {side ? "全部取消暂存" : "全部暂存"}
-                  </button>
+                  <label className="workCheckAll">
+                    <input
+                      type="checkbox"
+                      disabled={busy || !group.length}
+                      checked={allChecked}
+                      onChange={() =>
+                        setChecked(
+                          allChecked
+                            ? new Set()
+                            : new Set(group.map((g) => g.path)),
+                        )
+                      }
+                    />
+                    <h4>
+                      {side ? "已暂存" : "未暂存"} ({group.length})
+                    </h4>
+                  </label>
+                  <div className="workGroupActions">
+                    {validChecked.length > 0 ? (
+                      <>
+                        {!side &&
+                          (confirmBatchDiscard ? (
+                            <>
+                              <button
+                                className="danger"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runBatchFiles("discard", validChecked)
+                                }
+                              >
+                                确认放弃({validChecked.length})
+                              </button>
+                              <button
+                                disabled={busy}
+                                onClick={() => setConfirmBatchDiscard(false)}
+                              >
+                                取消
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              disabled={busy}
+                              title="放弃已勾选文件的修改"
+                              onClick={() => setConfirmBatchDiscard(true)}
+                            >
+                              放弃({validChecked.length})
+                            </button>
+                          ))}
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            void runBatchFiles(
+                              side ? "unstage" : "stage",
+                              validChecked,
+                            )
+                          }
+                        >
+                          {side
+                            ? `取消暂存(${validChecked.length})`
+                            : `暂存(${validChecked.length})`}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        disabled={busy || !group.length}
+                        onClick={() => run(side ? "unstageall" : "stageall")}
+                      >
+                        {side ? "全部取消暂存" : "全部暂存"}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {group.map((item) => {
                   const { name, dir } = splitPath(item.path);
                   const isSel = selectedPath === item.path && side === staged;
                   const code = side ? item.indexCode : item.workCode;
+                  const isChecked = checked.has(item.path);
                   return (
                     <div
                       key={item.path}
                       onContextMenu={(e) => openFileMenu(e, item, side)}
                       className={"workFile " + (isSel ? "selected" : "")}
                     >
+                      <input
+                        type="checkbox"
+                        className="workFileCheck"
+                        disabled={busy}
+                        checked={isChecked}
+                        onChange={() => {
+                          setChecked((old) => {
+                            const next = new Set(old);
+                            if (next.has(item.path)) next.delete(item.path);
+                            else next.add(item.path);
+                            return next;
+                          });
+                        }}
+                      />
                       <button
                         className="workFileBtn"
                         onClick={() => select(item.path, side)}
@@ -357,6 +474,9 @@ export function WorkView({
       selectedPath,
       staged,
       confirmDiscard,
+      confirmBatchDiscard,
+      checkedUnstaged,
+      checkedStaged,
       preview,
       snapshot,
       diffMode,

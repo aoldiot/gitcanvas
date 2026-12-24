@@ -55,6 +55,14 @@ import {
   SettingsDialog,
   type AppSettings,
 } from "./Settings";
+import {
+  CustomSelect,
+  DateRangePicker,
+  dateFilterBounds,
+  emptyDateFilter,
+  type DateFilter,
+} from "./CustomSelect";
+import { HistoryView } from "./HistoryView";
 import { Merge, type Pair } from "./Merge";
 import {
   Modal,
@@ -180,6 +188,10 @@ function App() {
   const [outsideLog, setOutsideLog] = useState<Commit>();
   const [diff, setDiff] = useState<BranchDiff | null>(null);
   const [remoteInfo, setRemoteInfo] = useState<RemoteInfo | null>(null);
+  const [branchTracks, setBranchTracks] = useState<
+    Record<string, { name: string; upstream: string; ahead: number; behind: number }>
+  >({});
+  const autoFetchedRepos = useRef<Set<string>>(new Set());
   const [undoInfo, setUndoInfo] = useState<{
     branch: string;
     can_undo: boolean;
@@ -504,6 +516,20 @@ function App() {
           icon: <GitBranchPlus size={14} />,
           disabled: busy,
           onClick: () => manage({ branch: row, op: "create" }),
+        },
+        {
+          label: "拉取远程代码 (Pull)",
+          icon: <ArrowDownToLine size={14} />,
+          disabled: busy,
+          onClick: () => {
+            if (row.head) {
+              setPullOpen({});
+            } else {
+              const rb = remoteInfo?.branches.find((b) => b.name === row.name);
+              if (rb) setComparison({ local: row, remote: rb });
+              else setPullOpen({});
+            }
+          },
         },
         {
           label: "重命名分支",
@@ -880,13 +906,55 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  async function reloadTracking(p = repo) {
+    if (!p) {
+      setBranchTracks({});
+      return;
+    }
+    try {
+      const list = await invoke<
+        Array<{ name: string; upstream: string; ahead: number; behind: number }>
+      >("branch_tracking", { path: p });
+      const map: Record<
+        string,
+        { name: string; upstream: string; ahead: number; behind: number }
+      > = {};
+      for (const item of list) map[item.name] = item;
+      setBranchTracks(map);
+    } catch {
+      setBranchTracks({});
+    }
+  }
+  useEffect(() => {
+    void reloadTracking(repo);
+  }, [repo, rows, remoteInfo]);
+  useEffect(() => {
+    if (!repo || autoFetchedRepos.current.has(repo)) return;
+    autoFetchedRepos.current.add(repo);
+    // Silently fetch once on repo open to detect remote updates for pull/push badges
+    invoke<string>("remote_action", {
+      path: repo,
+      op: "fetch",
+      remote: "",
+      branch: "",
+      local: "",
+    })
+      .then(() => {
+        if (activeRepo.current === repo) {
+          void reloadRemote(repo);
+          void reloadTracking(repo);
+        }
+      })
+      .catch(() => {});
+  }, [repo]);
+
   // Unified canvas & filter toolbar state
   const [alignMode, setAlignMode] = useState<AlignMode>("compare");
   const [filterText, setFilterText] = useState("");
   const [filterRegex, setFilterRegex] = useState(false);
   const [filterCase, setFilterCase] = useState(false);
   const [filterAuthor, setFilterAuthor] = useState("");
-  const [filterDays, setFilterDays] = useState(0);
+  const [dateFilter, setDateFilter] = useState<DateFilter>(emptyDateFilter);
 
   function sortByAhead() {
     const sorted = [...order].sort((a, b) => {
@@ -914,7 +982,7 @@ function App() {
   const hasFilter = !!(
     filterText.trim() ||
     filterAuthor ||
-    filterDays > 0
+    dateFilter.preset !== "all"
   );
 
   const filterMatched = useMemo(() => {
@@ -928,13 +996,13 @@ function App() {
         re = null;
       }
     }
-    const nowSec = Date.now() / 1000;
-    const minTime = filterDays > 0 ? nowSec - filterDays * 86400 : 0;
+    const { min: minTime, max: maxTime } = dateFilterBounds(dateFilter);
     const hits = new Set<string>();
     for (const list of Object.values(logs)) {
       for (const c of list) {
         if (filterAuthor && c.author !== filterAuthor) continue;
         if (minTime > 0 && c.time < minTime) continue;
+        if (maxTime > 0 && c.time > maxTime) continue;
         if (text) {
           const hay = `${c.title} ${c.oid} ${c.author}`;
           if (filterRegex) {
@@ -955,7 +1023,7 @@ function App() {
     filterRegex,
     filterCase,
     filterAuthor,
-    filterDays,
+    dateFilter,
     logs,
   ]);
 
@@ -963,21 +1031,14 @@ function App() {
     <div className="canvasToolbar">
       {mode === "canvas" && (
         <div className="toolbarGroup">
-          <div className="ghostSelect">
-            <Flag size={13} />
-            <span className="toolbarLabel">基准</span>
-            <select
-              aria-label="基准分支"
-              value={base}
-              onChange={(e) => chooseBase(e.target.value)}
-            >
-              {rows.map((r) => (
-                <option key={r.name} value={r.name}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <CustomSelect
+            icon={<Flag size={13} />}
+            prefix="基准"
+            value={base}
+            options={rows.map((r) => ({ value: r.name, label: r.name }))}
+            onChange={(val) => chooseBase(val)}
+            title="选择基准对比分支"
+          />
           <em />
           <div className="alignSwitch">
             <button
@@ -1039,35 +1100,17 @@ function App() {
             Cc
           </button>
         </div>
-        <div className="ghostSelect">
-          <User size={13} />
-          <select
-            aria-label="按用户筛选"
-            value={filterAuthor}
-            onChange={(e) => setFilterAuthor(e.target.value)}
-          >
-            <option value="">全部用户</option>
-            {allAuthors.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="ghostSelect">
-          <Calendar size={13} />
-          <select
-            aria-label="按日期筛选"
-            value={filterDays}
-            onChange={(e) => setFilterDays(Number(e.target.value))}
-          >
-            <option value={0}>全部日期</option>
-            <option value={1}>最近 1 天</option>
-            <option value={3}>最近 3 天</option>
-            <option value={7}>最近 7 天</option>
-            <option value={30}>最近 30 天</option>
-          </select>
-        </div>
+        <CustomSelect
+          icon={<User size={13} />}
+          value={filterAuthor}
+          options={[
+            { value: "", label: "全部用户" },
+            ...allAuthors.map((a) => ({ value: a, label: a })),
+          ]}
+          onChange={(val) => setFilterAuthor(val)}
+          title="按提交用户筛选"
+        />
+        <DateRangePicker value={dateFilter} onChange={setDateFilter} />
         {hasFilter && (
           <>
             <span className="badge base">命中 {filterMatched?.size ?? 0}</span>
@@ -1076,7 +1119,7 @@ function App() {
               onClick={() => {
                 setFilterText("");
                 setFilterAuthor("");
-                setFilterDays(0);
+                setDateFilter(emptyDateFilter);
               }}
             >
               重置
@@ -1317,6 +1360,36 @@ function App() {
                           {row.head && (
                             <small className="headPill">当前</small>
                           )}
+                          {branchTracks[row.name]?.behind > 0 && (
+                            <span
+                              className="syncIcon pull"
+                              title={`有 ${branchTracks[row.name].behind} 个远程更新待拉取`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (row.head) setPullOpen({});
+                                else {
+                                  const rb = remoteInfo?.branches.find(
+                                    (x) => x.name === row.name,
+                                  );
+                                  if (rb) setComparison({ local: row, remote: rb });
+                                }
+                              }}
+                            >
+                              <ArrowDownToLine size={12} />
+                            </span>
+                          )}
+                          {branchTracks[row.name]?.ahead > 0 && (
+                            <span
+                              className="syncIcon push"
+                              title={`有 ${branchTracks[row.name].ahead} 个本地提交待推送`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (row.head) void quickRemote("push");
+                              }}
+                            >
+                              <ArrowUpFromLine size={12} />
+                            </span>
+                          )}
                           {row.name === base ? (
                             <small className="badge base">基准</small>
                           ) : compare[row.name] ? (
@@ -1503,8 +1576,18 @@ function App() {
         {mode === "history" && (
           <article className="history">
             {filterBar}
-            <h3>{b ? b.name + " · 最近提交" : "提交历史"}</h3>
-            {commits}
+            <HistoryView
+              log={log}
+              activeOid={c?.oid}
+              rows={rows}
+              remoteBranches={remoteInfo?.branches ?? []}
+              filterMatched={filterMatched}
+              onSelect={(index) => {
+                setOutsideLog(undefined);
+                I(index);
+                showPanel("commit");
+              }}
+            />
           </article>
         )}
         {mode === "work" && (
