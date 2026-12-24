@@ -1,0 +1,163 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod branches;
+mod conflict;
+mod merge;
+mod remote;
+mod work;
+use std::{
+    io::Read,
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(crate) fn git_output(path: &str, args: &[&str]) -> Result<Output, String> {
+    git_output_with_timeout(path, args, GIT_TIMEOUT)
+}
+
+pub(crate) fn git_output_with_timeout(
+    path: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .spawn()
+        .map_err(|e| format!("无法启动 Git，请检查安装。{e}"))?;
+    let mut stdout = child.stdout.take().ok_or("无法读取 Git 输出")?;
+    let mut stderr = child.stderr.take().ok_or("无法读取 Git 错误输出")?;
+    let out_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_reader.join();
+                    let _ = err_reader.join();
+                    return Err(format!(
+                        "Git 操作超时（超过 {} 秒，可能被网络、钩子、GPG 签名或凭证提示阻塞），已自动中止。",
+                        timeout.as_secs()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("等待 Git 进程失败：{e}"));
+            }
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
+    })
+}
+
+pub(crate) fn git_with_timeout(
+    path: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<String, String> {
+    let output = git_output_with_timeout(path, args, timeout)?;
+    if !output.status.success() {
+        return Err(format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub(crate) fn git(path: &str, args: &[&str]) -> Result<String, String> {
+    git_with_timeout(path, args, GIT_TIMEOUT)
+}
+
+pub(crate) async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("后台任务执行失败：{e}"))?
+}
+
+#[tauri::command]
+async fn branches(path: String) -> Result<String, String> {
+    run_blocking(move || {
+        git(&path,&["for-each-ref","--sort=-committerdate","--sort=-HEAD","--format=%(refname:lstrip=2)%00%(HEAD)%00%(objectname)%00%(subject)%00%(authorname)%00%(authordate:unix)%00%(parent)","refs/heads/"])
+    })
+    .await
+}
+#[tauri::command]
+async fn history(path: String, oid: String) -> Result<String, String> {
+    if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("提交 ID 无效".into());
+    }
+    run_blocking(move || {
+        git(
+            &path,
+            &[
+                "log",
+                "--no-show-signature",
+                "--topo-order",
+                "-60",
+                "--format=%H%x00%s%x00%an%x00%at%x00%P",
+                &oid,
+                "--",
+            ],
+        )
+    })
+    .await
+}
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            branches,
+            history,
+            branches::compare_branches,
+            branches::branch_diff,
+            merge::preview_merge,
+            merge::apply_merge,
+            merge::commit::preview_change,
+            merge::commit::apply_change,
+            merge::commit::apply_batch_pick,
+            conflict::conflict_files,
+            conflict::resolve_and_apply,
+            branches::edit_branch,
+            remote::remote_info,
+            remote::remote_action,
+            work::work_status,
+            work::file_diff,
+            work::edit_work
+        ])
+        .run(tauri::generate_context!())
+        .expect("GitCanvas failed to start")
+}

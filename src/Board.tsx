@@ -1,0 +1,971 @@
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import { Application, Graphics } from "pixi.js";
+import {
+  GitBranch,
+  GitMerge,
+  Hand,
+  Maximize,
+  Minus,
+  MousePointer2,
+  Plus,
+  LayoutGrid,
+  Flag,
+  ArrowUpDown,
+  Cherry,
+  X,
+} from "lucide-react";
+import {
+  colors,
+  type Branch,
+  type BranchDiff,
+  type BranchStatus,
+  type Commit,
+} from "./data";
+type Pt = { x: number; y: number };
+type View = Pt & { z: number };
+
+import { layout, pitch, type AlignMode } from "./tree";
+export default function Board({
+  rows,
+  selected,
+  select,
+  focus,
+  order,
+  reorder,
+  merge,
+  transfer,
+  batchPick,
+  logs,
+  active,
+  base,
+  setBase,
+  compare,
+  diff,
+  onBranchContext,
+  onCommitContext,
+}: {
+  rows: Branch[];
+  selected: number;
+  select: (i: number, index: number, showDiff?: boolean) => void;
+  focus: number;
+  order: number[];
+  transfer: (
+    from: number,
+    c: Commit,
+    to: number,
+    action: "pick" | "revert" | "restore",
+  ) => void;
+  batchPick?: (from: number, commits: Commit[], to: number) => void;
+  merge: (from: number, to: number) => void;
+  reorder: (order: number[]) => void;
+  logs: Record<number, Commit[]>;
+  active?: string;
+  base: string;
+  setBase: (name: string) => void;
+  compare: Record<string, BranchStatus>;
+  diff: BranchDiff | null;
+  onBranchContext?: (e: React.MouseEvent, branchIndex: number) => void;
+  onCommitContext?: (e: React.MouseEvent, branchIndex: number, commit: Commit) => void;
+}) {
+  const [linking, link] = useState<{
+    item?: Commit;
+    restorePoint?: Commit;
+    from: number;
+    to: number;
+    x: number;
+    y: number;
+    sx: number;
+    sy: number;
+  } | null>(null);
+  function ancestorAt(x: number, y: number, from: number) {
+    const oid = document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>("[data-oid]")?.dataset.oid;
+    return oid && oid !== rows[from].oid
+      ? logs[from]?.find((item) => item.oid === oid)
+      : undefined;
+  }
+  function columnAt(x: number, y: number, from: number, item?: Commit) {
+    const e = el.current;
+    if (!e) return -1;
+    const rect = e.getBoundingClientRect();
+    if (
+      x < rect.left ||
+      x > rect.right ||
+      y < rect.top ||
+      y > rect.bottom
+    )
+      return -1;
+    const worldX = (x - rect.left - v.x) / v.z;
+    const col = Math.floor((worldX + 14) / pitch);
+    if (col < 0 || col >= order.length) return -1;
+    const idx = order[col];
+    return idx !== from ? idx : -1;
+  }
+  function target(x: number, y: number, from: number, item?: Commit) {
+    const node = document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>("[data-index],[data-destination],[data-undo]");
+    if (node) {
+      if (node.dataset.undo) return item ? Number(node.dataset.undo) : -1;
+      const index = Number(node.dataset.index ?? node.dataset.destination);
+      return item || index !== from ? index : -1;
+    }
+    return columnAt(x, y, from, item);
+  }
+  const moving =
+    linking && Math.hypot(linking.x - linking.sx, linking.y - linking.sy) > 5;
+  const [alignMode, setAlignMode] = useState<AlignMode>("compare");
+  const baseIndex = rows.findIndex((r) => r.name === base);
+  const tree = useMemo(
+    () =>
+      layout(order, logs, {
+        baseIndex,
+        compare,
+        names: rows.map((r) => r.name),
+        alignMode,
+      }),
+    [order, logs, baseIndex, compare, rows, alignMode],
+  );
+  const baseTip = baseIndex >= 0 ? tree.tipNode.get(baseIndex) : undefined;
+  const extraOids = useMemo(
+    () => new Set(diff?.extra.map((c) => c.oid) ?? []),
+    [diff],
+  );
+  const missingOids = useMemo(
+    () => new Set(diff?.missing.map((c) => c.oid) ?? []),
+    [diff],
+  );
+  const baseOids = useMemo(
+    () => new Set((baseIndex >= 0 ? logs[baseIndex] : undefined)?.map((c) => c.oid) ?? []),
+    [baseIndex, logs],
+  );
+  function sortByAhead() {
+    const sorted = [...order].sort((a, b) => {
+      const ra = rows[a],
+        rb = rows[b];
+      if (ra.name === base) return -1;
+      if (rb.name === base) return 1;
+      const sa = compare[ra.name] ?? { ahead: 0, behind: 0 };
+      const sb = compare[rb.name] ?? { ahead: 0, behind: 0 };
+      if (sb.ahead !== sa.ahead) return sb.ahead - sa.ahead;
+      if (sa.behind !== sb.behind) return sa.behind - sb.behind;
+      return a - b;
+    });
+    reorder(sorted);
+    fit(false);
+  }
+  const [dragX, move] = useState<{ lane: number; x: number } | null>(null);
+  const el = useRef<HTMLDivElement>(null),
+    lines = useRef<HTMLDivElement>(null);
+  const [ink, setInk] = useState<Graphics>();
+  const [hand, setHand] = useState(false);
+
+  const [v, view] = useState<View>({ x: 0, y: 0, z: 1 });
+  const [pickedIds, setPickedIds] = useState<Set<string>>(() => new Set());
+  const [batchTarget, setBatchTarget] = useState<string>("");
+  const [marquee, setMarquee] = useState<{
+    sx: number;
+    sy: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const anchorRef = useRef<{ oid: string; y: number } | null>(null);
+  const drag = useRef<{ i: number; origin: Pt; x: number; y: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPickedIds(new Set());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Keep picked commits grouped by source lane (first lane with picks), ordered oldest -> newest
+  const pickedInfo = useMemo(() => {
+    const nodes = [...pickedIds]
+      .map((id) => tree.nodes.get(id))
+      .filter((n): n is NonNullable<typeof n> => !!n);
+    if (!nodes.length) return null;
+    const sourceLane = nodes[0].lane;
+    const sameLane = nodes.filter((n) => n.lane === sourceLane);
+    const laneLog = logs[sourceLane] ?? [];
+    // Sort oldest -> newest by index in laneLog (higher index = older)
+    const ordered = sameLane
+      .slice()
+      .sort(
+        (a, b) =>
+          laneLog.findIndex((c) => c.oid === b.commit.oid) -
+          laneLog.findIndex((c) => c.oid === a.commit.oid),
+      )
+      .map((n) => n.commit);
+    return { sourceLane, commits: ordered };
+  }, [pickedIds, tree.nodes, logs]);
+  const effectiveBatchTarget =
+    batchTarget &&
+    rows.some((r) => r.name === batchTarget) &&
+    batchTarget !== rows[pickedInfo?.sourceLane ?? -1]?.name
+      ? batchTarget
+      : (rows.find(
+          (r) =>
+            r.name === base && r.name !== rows[pickedInfo?.sourceLane ?? -1]?.name,
+        )?.name ??
+        rows.find((r) => r.name !== rows[pickedInfo?.sourceLane ?? -1]?.name)
+          ?.name ??
+        "");
+  function fit(all = true) {
+    const e = el.current!;
+    if (!e?.clientWidth) return;
+    const scale = Math.min(
+      1.15,
+      (e.clientWidth - 36) / tree.width,
+      (e.clientHeight - 104) / tree.height,
+    );
+    const z = Math.max(all ? 0.08 : 0.78, scale);
+    view({
+      z,
+      x: Math.max(18, (e.clientWidth - tree.width * z) / 2),
+      y: Math.max(66, (e.clientHeight - 66 - tree.height * z) / 2),
+    });
+  }
+  const fitted = useRef(false);
+  useLayoutEffect(() => {
+    if (!fitted.current && tree.nodes.size > 0 && el.current?.clientWidth) {
+      fitted.current = true;
+      fit(false);
+      return;
+    }
+    // Anchor viewport to the previously centered commit so merges never cause a jump.
+    const prev = anchorRef.current;
+    if (prev && tree.nodes.size > 0) {
+      let matchY: number | undefined;
+      for (const n of tree.nodes.values()) {
+        if (n.commit.oid === prev.oid) {
+          matchY = n.y;
+          break;
+        }
+      }
+      if (matchY !== undefined && Math.abs(matchY - prev.y) > 1) {
+        const dy = matchY - prev.y;
+        anchorRef.current = { oid: prev.oid, y: matchY };
+        view((o) => ({ ...o, y: o.y - dy * o.z }));
+      }
+    }
+  }, [tree]);
+  useEffect(() => {
+    const e = el.current;
+    if (!e || tree.nodes.size === 0) return;
+    const centerWorldY = (e.clientHeight * 0.4 - v.y) / v.z;
+    let best: { oid: string; y: number; dist: number } | null = null;
+    for (const n of tree.nodes.values()) {
+      const dist = Math.abs(n.y - centerWorldY);
+      if (!best || dist < best.dist) best = { oid: n.commit.oid, y: n.y, dist };
+    }
+    if (best) anchorRef.current = { oid: best.oid, y: best.y };
+  }, [v.y, v.z, tree]);
+  useLayoutEffect(() => {
+    if (!focus) return;
+    const x = order.indexOf(selected) * pitch;
+    const headerY = tree.headers.get(selected) ?? 30;
+    view((o) => ({
+      ...o,
+      x: Math.min(
+        20,
+        Math.max(
+          el.current!.clientWidth - tree.width * o.z - 20,
+          el.current!.clientWidth / 2 - (x + pitch / 2) * o.z,
+        ),
+      ),
+      y: Math.min(
+        72,
+        Math.max(
+          el.current!.clientHeight - tree.height * o.z - 64,
+          el.current!.clientHeight * 0.22 - headerY * o.z,
+        ),
+      ),
+    }));
+  }, [focus]);
+  useEffect(() => {
+    const app = new Application();
+    let dead = false,
+      ready = false;
+    app
+      .init({
+        resizeTo: el.current!,
+        backgroundAlpha: 0,
+        antialias: true,
+        autoDensity: true,
+        resolution: devicePixelRatio,
+      })
+      .then(() => {
+        if (dead) {
+          app.destroy(true);
+          return;
+        }
+        ready = true;
+        lines.current!.append(app.canvas);
+        setInk(app.stage.addChild(new Graphics()));
+      });
+    return () => {
+      dead = true;
+      if (ready) app.destroy(true, { children: true });
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!ink) return;
+    ink.clear();
+    ink.position.set(v.x, v.y);
+    ink.scale.set(v.z);
+
+    const link = (
+      x: number,
+      y: number,
+      u: number,
+      w: number,
+      lane: number,
+      side = false,
+    ) => {
+      const color = colors[lane % 5];
+      const mid = w - 39;
+      if (x === u && side) {
+        ink.moveTo(x, y).bezierCurveTo(x - 32, y + 24, u - 32, w - 24, u, w);
+      } else if (x === u) ink.moveTo(x, y).lineTo(u, w);
+      else {
+        const r = 20 * Math.sign(u - x);
+        ink
+          .moveTo(x, y)
+          .lineTo(x, mid - 20)
+          .quadraticCurveTo(x, mid, x + r, mid)
+          .lineTo(u - r, mid)
+          .quadraticCurveTo(u, mid, u, mid + 20)
+          .lineTo(u, w);
+      }
+      ink.stroke({ color, width: 2.4 });
+    };
+    // Draw subtle horizontal alignment rails between matched commits across branches.
+    for (const { a, b } of tree.alignedPairs) {
+      if (a.y !== b.y) continue;
+      const x1 = Math.min(a.x, b.x) + 8;
+      const x2 = Math.max(a.x, b.x) - 8;
+      for (let x = x1; x < x2; x += 8) {
+        ink.moveTo(x, a.y).lineTo(Math.min(x + 4, x2), a.y);
+      }
+      ink.stroke({ color: 0x8b7aff, alpha: 0.32, width: 1.5 });
+    }
+    order.forEach((i, k) => {
+      const tip = tree.tipNode.get(i);
+      const hy = tree.headers.get(i) ?? 30;
+      if (tip) link(k * pitch + 18, hy + 56, tip.x, tip.y, i);
+    });
+    for (const n of tree.nodes.values()) {
+      tree
+        .parents(n)
+        .forEach((p, j) =>
+          link(n.x, n.y, p.x, p.y, j ? p.lane : n.lane, j > 0),
+        );
+    }
+  }, [ink, tree, rows, order]);
+  useLayoutEffect(() => {
+    if (ink) {
+      ink.position.set(v.x, v.y);
+      ink.scale.set(v.z);
+    }
+  }, [v, ink]);
+  function zoom(
+    k: number,
+    x = el.current!.clientWidth / 2,
+    y = el.current!.clientHeight / 2,
+  ) {
+    view((old) => {
+      const z = Math.max(0.08, Math.min(2.5, old.z * k));
+      return {
+        z,
+        x: x - ((x - old.x) * z) / old.z,
+        y: y - ((y - old.y) * z) / old.z,
+      };
+    });
+  }
+  useEffect(() => {
+    const e = el.current!;
+    function wheel(ev: WheelEvent) {
+      ev.preventDefault();
+      const r = e.getBoundingClientRect();
+      if (
+        ev.ctrlKey ||
+        ev.metaKey ||
+        ev.deltaMode ||
+        (Math.abs(ev.deltaY) >= 80 && !ev.deltaX)
+      )
+        zoom(
+          Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.012 : 0.002)),
+          ev.clientX - r.left,
+          ev.clientY - r.top,
+        );
+      else view((o) => ({ ...o, x: o.x - ev.deltaX, y: o.y - ev.deltaY }));
+    }
+    e.addEventListener("wheel", wheel, { passive: false });
+    return () => e.removeEventListener("wheel", wheel);
+  }, []);
+  return (
+    <div
+      className={"board " + (hand ? "hand" : "selectMode")}
+      ref={el}
+      onScroll={(e) => {
+        if (e.currentTarget.scrollTop || e.currentTarget.scrollLeft) {
+          e.currentTarget.scrollTop = 0;
+          e.currentTarget.scrollLeft = 0;
+        }
+      }}
+      style={{
+        backgroundSize:
+          Math.max(12, v.z * 22) + "px " + Math.max(12, v.z * 22) + "px",
+        backgroundPosition: v.x + "px " + v.y + "px",
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 && e.button !== 1) return;
+        const node = (e.target as HTMLElement).closest<HTMLElement>(
+          "[data-index]",
+        );
+        const i = node && !hand && e.button === 0 ? Number(node.dataset.index) : -1;
+        if (i >= 0 && (e.target as Element).closest(".mergeHandle")) {
+          const { clientX: x, clientY: y } = e;
+          link({ from: i, to: -1, x, y, sx: x, sy: y });
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (i >= 0) {
+          select(i, 0, true);
+          drag.current = {
+            i,
+            origin: { x: order.indexOf(i) * pitch, y: 0 },
+            x: e.clientX,
+            y: e.clientY,
+          };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
+        // Blank canvas: in select/edit mode (!hand) with left click, start marquee box selection
+        if (!hand && e.button === 0) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const lx = e.clientX - rect.left;
+          const ly = e.clientY - rect.top;
+          setMarquee({ sx: lx, sy: ly, x: lx, y: ly });
+          setPickedIds(new Set());
+          e.currentTarget.setPointerCapture(e.pointerId);
+          return;
+        }
+        drag.current = {
+          i: -1,
+          origin: v,
+          x: e.clientX,
+          y: e.clientY,
+        };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerUp={(e) => {
+        if (marquee) {
+          setMarquee(null);
+          return;
+        }
+        if (linking) {
+          const to = target(e.clientX, e.clientY, linking.from, linking.item);
+          const { from, item } = linking;
+          if (item) {
+            if (Math.hypot(e.clientX - linking.sx, e.clientY - linking.sy) <= 5) {
+              if (e.metaKey || e.ctrlKey || e.shiftKey) {
+                const nodeId = [...tree.nodes.values()].find(
+                  (n) => n.lane === from && n.commit.oid === item.oid,
+                )?.id;
+                if (nodeId) {
+                  setPickedIds((old) => {
+                    const next = new Set(old);
+                    if (next.has(nodeId)) next.delete(nodeId);
+                    else next.add(nodeId);
+                    return next;
+                  });
+                }
+              } else {
+                setPickedIds(new Set());
+                select(
+                  from,
+                  logs[from].findIndex((c) => c.oid === item.oid),
+                );
+              }
+            } else if (
+              pickedInfo &&
+              pickedInfo.commits.length > 1 &&
+              pickedInfo.sourceLane === from &&
+              pickedInfo.commits.some((c) => c.oid === item.oid) &&
+              to >= 0 &&
+              to !== from &&
+              batchPick
+            ) {
+              batchPick(from, pickedInfo.commits, to);
+              setPickedIds(new Set());
+            } else if (to === -2 || to === -3)
+              transfer(from, item, from, to === -2 ? "revert" : "restore");
+            else if (to >= 0)
+              transfer(from, item, to, to === from ? "revert" : "pick");
+          } else if (to >= 0) merge(from, to);
+          else {
+            const point = ancestorAt(e.clientX, e.clientY, from);
+            if (point) transfer(from, point, from, "restore");
+          }
+          link(null);
+          return;
+        }
+        const d = drag.current;
+        if (d && d.i >= 0 && dragX) {
+          const a = order.filter((i) => i !== d.i);
+          a.splice(Math.max(0, Math.round(dragX.x / pitch)), 0, d.i);
+          reorder(a);
+        }
+      }}
+      onLostPointerCapture={() => {
+        link(null);
+        setMarquee(null);
+        drag.current = null;
+        move(null);
+      }}
+      onPointerMove={(e) => {
+        if (marquee) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const lx = e.clientX - rect.left;
+          const ly = e.clientY - rect.top;
+          setMarquee({ ...marquee, x: lx, y: ly });
+          const x1 = (Math.min(marquee.sx, lx) - v.x) / v.z;
+          const x2 = (Math.max(marquee.sx, lx) - v.x) / v.z;
+          const y1 = (Math.min(marquee.sy, ly) - v.y) / v.z;
+          const y2 = (Math.max(marquee.sy, ly) - v.y) / v.z;
+          const hits = new Set<string>();
+          for (const n of tree.nodes.values()) {
+            const nx1 = n.x - 10,
+              nx2 = n.x + 141,
+              ny1 = n.y - 24,
+              ny2 = n.y + 24;
+            if (nx2 >= x1 && nx1 <= x2 && ny2 >= y1 && ny1 <= y2) {
+              hits.add(n.id);
+            }
+          }
+          setPickedIds(hits);
+          return;
+        }
+        if (linking) {
+          link({
+            ...linking,
+            restorePoint: linking.item
+              ? undefined
+              : ancestorAt(e.clientX, e.clientY, linking.from),
+            x: e.clientX,
+            y: e.clientY,
+            to: target(e.clientX, e.clientY, linking.from, linking.item),
+          });
+          return;
+        }
+        const a = drag.current;
+        if (!a) return;
+        const k = a.i < 0 ? 1 : v.z,
+          p = {
+            x: a.origin.x + (e.clientX - a.x) / k,
+            y: a.origin.y + (e.clientY - a.y) / k,
+          };
+        if (a.i < 0) view({ ...p, z: v.z });
+        else move({ lane: a.i, x: p.x });
+      }}
+    >
+      <div
+        className="world"
+        style={{
+          transform:
+            "translate(" + v.x + "px," + v.y + "px) scale(" + v.z + ")",
+        }}
+      >
+        {baseTip && (
+          <div
+            className="waterline"
+            style={{ top: baseTip.y, width: Math.max(tree.width + 80, 600) }}
+          >
+            <span>基准水位 · {base}</span>
+          </div>
+        )}
+        {linking &&
+          moving &&
+          linking.to >= 0 &&
+          order.includes(linking.to) && (
+            <div
+              className="laneDrop"
+              style={
+                {
+                  left: order.indexOf(linking.to) * pitch - 10,
+                  width: pitch - 6,
+                  height: Math.max(tree.height + 120, 800),
+                  "--c": colors[linking.to % 5],
+                } as React.CSSProperties
+              }
+            />
+          )}
+        {order.map((i, k) => {
+          const isBase = rows[i].name === base;
+          const st = compare[rows[i].name];
+          const hy = tree.headers.get(i) ?? 30;
+          const stickyTop = (62 - v.y) / v.z;
+          const effectiveTop = Math.max(hy, stickyTop);
+          const isSticky = effectiveTop > hy + 2;
+          return (
+            <button
+              key={rows[i].name}
+              data-index={i}
+              title={rows[i].name + " · 左键查看差异，右键管理分支，拖动调整顺序"}
+              onContextMenu={(e) => {
+                if (onBranchContext) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onBranchContext(e, i);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") select(i, 0, true);
+              }}
+              className={
+                "node " +
+                (isBase ? "baseNode " : "") +
+                (rows[i].head ? "headNode " : "") +
+                (isSticky ? "stickyNode " : "") +
+                (linking?.to === i ? "dropTarget " : "") +
+                (selected === i ? "active" : "")
+              }
+              style={
+                {
+                  left: dragX?.lane === i ? dragX.x : k * pitch,
+                  top: effectiveTop,
+                  zIndex: dragX?.lane === i ? 5 : isSticky ? 4 : 2,
+                  "--c": colors[i % 5],
+                } as React.CSSProperties
+              }
+            >
+              <strong>
+                <GitBranch size={15} />
+                <span>{rows[i].name}</span>
+                {rows[i].head && <small className="headPill">当前</small>}
+                <div
+                  className="mergeHandle"
+                  title={
+                    "从 " + rows[i].name + " 拖到另一分支合并，或拖到历史提交恢复"
+                  }
+                >
+                  <GitMerge size={15} />
+                </div>
+              </strong>
+              <div className="nodeMeta">
+                {isBase ? (
+                  <span className="badge base">
+                    <Flag size={10} />
+                    基准分支
+                  </span>
+                ) : !st ? (
+                  <span className="badge synced">计算中…</span>
+                ) : st.ahead === 0 && st.behind === 0 ? (
+                  <span className="badge synced">与 {base} 同步</span>
+                ) : (
+                  <>
+                    {st.ahead > 0 && (
+                      <span className="badge ahead">领先 +{st.ahead}</span>
+                    )}
+                    {st.behind > 0 && (
+                      <span className="badge behind">落后 -{st.behind}</span>
+                    )}
+                  </>
+                )}
+              </div>
+            </button>
+          );
+        })}
+        {[...tree.nodes.values()].map(({ id, commit: c, lane, x, y }) => {
+          const isAligned = tree.alignedOids.has(c.oid);
+          const isExtra =
+            !isAligned &&
+            ((selected !== baseIndex && extraOids.has(c.oid)) ||
+              (selected === baseIndex &&
+                lane !== baseIndex &&
+                !baseOids.has(c.oid)));
+          const isMissing =
+            !isAligned && selected !== baseIndex && missingOids.has(c.oid);
+          const isShared =
+            !isExtra &&
+            !isMissing &&
+            (isAligned ||
+              (baseOids.size > 0 && baseOids.has(c.oid) && lane !== baseIndex));
+          return (
+            <button
+              key={id}
+              data-oid={c.oid}
+              onContextMenu={(e) => {
+                if (onCommitContext) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCommitContext(e, lane, c);
+                }
+              }}
+              title={
+                c.title +
+                " · " +
+                c.author +
+                (isAligned
+                  ? " · 已与基准分支对齐"
+                  : isExtra
+                    ? " · 相对 " + base + " 多出的提交"
+                    : isMissing
+                      ? " · " + rows[selected]?.name + " 缺少此提交"
+                      : "") +
+                " · 拖到分支挑选，拖到底部回滚"
+              }
+              className={
+                "commit " +
+                (pickedIds.has(id) ? "picked " : "") +
+                (isAligned ? "alignedCommit " : "") +
+                (isExtra ? "extraCommit " : "") +
+                (isMissing ? "missingCommit " : "") +
+                (isShared ? "sharedCommit " : "") +
+                (linking?.restorePoint?.oid === c.oid ? "rollbackTarget " : "") +
+                (active === c.oid ? "active" : "")
+              }
+              style={
+                {
+                  left: x - 10,
+                  top: y - 24,
+                  "--c": colors[lane % 5],
+                } as React.CSSProperties
+              }
+              onPointerDown={(e) => {
+                if (hand || e.button !== 0) return;
+                e.stopPropagation();
+                const from = logs[selected]?.some((it) => it.oid === c.oid)
+                  ? selected
+                  : lane;
+                const { clientX: x, clientY: y } = e;
+                link({ item: c, from, to: -1, x, y, sx: x, sy: y });
+                el.current!.setPointerCapture(e.pointerId);
+              }}
+              onClick={() => {
+                if (hand) return;
+                const i = logs[selected]?.some((item) => item.oid === c.oid)
+                  ? selected
+                  : lane;
+                select(
+                  i,
+                  logs[i].findIndex((item) => item.oid === c.oid),
+                  false,
+                );
+              }}
+            >
+              <b />
+              <span>
+                {c.title}
+                <code>
+                  {c.oid.slice(0, 7)}
+                  {isAligned && <i className="commitTag aligned">已对齐</i>}
+                  {isExtra && <i className="commitTag extra">多出</i>}
+                  {isMissing && <i className="commitTag missing">缺少</i>}
+                </code>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {linking && moving && (
+        <>
+          <svg className="guide" width="100%" height="100%">
+            <path
+              fill="none"
+              strokeWidth="2.5"
+              strokeDasharray="6 4"
+              stroke={colors[linking.from % 5]}
+              d={
+                "M" +
+                linking.sx +
+                " " +
+                linking.sy +
+                " Q" +
+                (linking.sx + linking.x) / 2 +
+                " " +
+                (Math.max(linking.sy, linking.y) + 85) +
+                " " +
+                linking.x +
+                " " +
+                linking.y
+              }
+            />
+            <circle
+              cx={linking.x}
+              cy={linking.y}
+              r="5"
+              fill={colors[linking.from % 5]}
+            />
+          </svg>
+          <div className="mergeHint">
+            {linking.item?.oid.slice(0, 7)} {rows[linking.from].name} →{" "}
+            {linking.restorePoint
+              ? "恢复到 " + linking.restorePoint.oid.slice(0, 8)
+              : linking.to === -2
+                ? "撤销提交"
+                : linking.to === -3
+                  ? "恢复到此版本"
+                  : linking.to < 0
+                    ? linking.item
+                      ? "直接拖到目标分支列即可挑选对齐，或拖到底部回滚"
+                      : "拖到另一分支列合并，或拖到历史提交恢复"
+                    : rows[linking.to].name +
+                      (linking.item ? " · 松开挑选并对齐" : " · 松开预览合并")}
+          </div>
+        </>
+      )}
+      {linking?.item && moving && (
+        <div className="undoZones">
+          <div data-undo="-2" className={linking.to === -2 ? "hot" : ""}>
+            撤销这次提交
+          </div>
+          <div data-undo="-3" className={linking.to === -3 ? "hot" : ""}>
+            恢复到此版本
+          </div>
+        </div>
+      )}
+      <div ref={lines} className="lines" />
+      {marquee && (
+        <div
+          className="marquee"
+          style={{
+            left: Math.min(marquee.sx, marquee.x),
+            top: Math.min(marquee.sy, marquee.y),
+            width: Math.abs(marquee.x - marquee.sx),
+            height: Math.abs(marquee.y - marquee.sy),
+          }}
+        />
+      )}
+      {pickedInfo && pickedInfo.commits.length > 0 && batchPick && (
+        <div className="batchBar" onPointerDown={(e) => e.stopPropagation()}>
+          <Cherry size={14} />
+          <span>
+            已框选 <b>{pickedInfo.commits.length}</b> 个提交（
+            {rows[pickedInfo.sourceLane]?.name}）
+          </span>
+          <select
+            aria-label="批量目标分支"
+            value={effectiveBatchTarget}
+            onChange={(e) => setBatchTarget(e.target.value)}
+          >
+            {rows
+              .filter((r) => r.name !== rows[pickedInfo.sourceLane]?.name)
+              .map((r) => (
+                <option key={r.name} value={r.name}>
+                  合并到 {r.name}
+                </option>
+              ))}
+          </select>
+          <button
+            className="primary"
+            disabled={!effectiveBatchTarget}
+            onClick={() => {
+              const targetIdx = rows.findIndex(
+                (r) => r.name === effectiveBatchTarget,
+              );
+              if (targetIdx >= 0) {
+                batchPick(pickedInfo.sourceLane, pickedInfo.commits, targetIdx);
+                setPickedIds(new Set());
+              }
+            }}
+          >
+            批量合并 ({pickedInfo.commits.length})
+          </button>
+          <button title="清除框选" onClick={() => setPickedIds(new Set())}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      <div className="baseBar" onPointerDown={(e) => e.stopPropagation()}>
+        <Flag size={13} />
+        <span>基准分支</span>
+        <select
+          aria-label="基准分支"
+          value={base}
+          onChange={(e) => setBase(e.target.value)}
+        >
+          {rows.map((r) => (
+            <option key={r.name} value={r.name}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+        <em />
+        <span className="legend">
+          <i className="dot ahead" />
+          领先/多出
+        </span>
+        <span className="legend">
+          <i className="dot behind" />
+          落后/缺少
+        </span>
+        <em />
+        <div className="alignSwitch">
+          <button
+            className={alignMode === "compare" ? "chosen" : ""}
+            onClick={() => setAlignMode("compare")}
+            title="按分支对比对齐（同义/cherry-pick 提交固定在同一行）"
+          >
+            对比对齐
+          </button>
+          <button
+            className={alignMode === "topo" ? "chosen" : ""}
+            onClick={() => setAlignMode("topo")}
+            title="按 Git 拓扑时间顺序展示"
+          >
+            拓扑顺序
+          </button>
+        </div>
+        <em />
+        <button title="按领先程度排列画布分支" onClick={sortByAhead}>
+          <ArrowUpDown size={13} />
+          按领先排序
+        </button>
+      </div>
+      <div className="tools" onPointerDown={(e) => e.stopPropagation()}>
+        <button
+          title="选择分支"
+          className={!hand ? "on" : ""}
+          onClick={() => setHand(false)}
+        >
+          <MousePointer2 />
+        </button>
+        <button
+          title="平移画布"
+          className={hand ? "on" : ""}
+          onClick={() => setHand(true)}
+        >
+          <Hand />
+        </button>
+        <em />
+        <button title="缩小" onClick={() => zoom(0.85)}>
+          <Minus />
+        </button>
+        <button onClick={() => zoom(1 / v.z)} title="原始大小">
+          {Math.round(v.z * 100)}%
+        </button>
+        <button title="放大" onClick={() => zoom(1 / 0.85)}>
+          <Plus />
+        </button>
+        <em />
+        <button title="适应窗口" onClick={() => fit()}>
+          <Maximize />
+        </button>
+        <button
+          title="自动排列"
+          onClick={() => {
+            reorder([...order].sort((a, b) => a - b));
+            fit(false);
+          }}
+        >
+          <LayoutGrid />
+        </button>
+      </div>
+    </div>
+  );
+}

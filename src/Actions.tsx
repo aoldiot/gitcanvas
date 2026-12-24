@@ -1,0 +1,577 @@
+import { useEffect, useState, useRef, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  FolderOpen,
+  Check,
+  GitBranch,
+  X,
+  ChevronDown,
+  Box,
+  ArrowRight,
+  Undo2,
+  Cherry,
+  History,
+  Loader2,
+} from "lucide-react";
+import type { Branch, Commit } from "./data";
+import type { ConflictRequest } from "./ConflictMerge";
+
+type Props = {
+  repo: string;
+  rows: Branch[];
+  close: () => void;
+  refresh: (name?: string, message?: string) => Promise<void>;
+};
+export type Edit = {
+  branch: Branch;
+  base?: Commit;
+  op: "create" | "rename" | "switch" | "delete";
+};
+export type Change = {
+  source: Branch;
+  commit: Commit;
+  target: Branch;
+  action: "pick" | "revert" | "restore";
+};
+type Plan = { current: string; kind: string; files: string };
+
+function Modal({
+  children,
+  title,
+  close,
+  busy,
+}: {
+  children: ReactNode;
+  title: string;
+  close: () => void;
+  busy: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      className="mergeDialog"
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <h3>
+        <GitBranch />
+        {title}
+        <i />
+        <button title="关闭" disabled={busy} onClick={close}>
+          <X />
+        </button>
+      </h3>
+      {children}
+    </dialog>
+  );
+}
+const demoNote = <p>示例仓库只读。请从左上角打开本地仓库后执行操作。</p>;
+const labels = {
+  create: "创建分支",
+  rename: "重命名",
+  switch: "切换分支",
+  delete: "删除分支",
+};
+export function BranchDialog({
+  repo,
+  rows,
+  edit,
+  close,
+  refresh,
+}: Props & { edit: Edit }) {
+  const { branch, base } = edit;
+  const [op, choose] = useState(edit.op),
+    [name, set] = useState(""),
+    [busy, working] = useState(false),
+    [error, fail] = useState("");
+  const needsName = op === "create" || op === "rename";
+  const start = base ?? branch;
+  async function apply() {
+    if (busy) return;
+    working(true);
+    try {
+      await invoke("edit_branch", {
+        path: repo,
+        op,
+        name: branch.name,
+        oid: branch.oid,
+        new: name,
+        base: start.oid,
+      });
+      close();
+      void refresh(
+        needsName
+          ? name
+          : op === "switch"
+            ? branch.name
+            : rows.find((b) => b.head)?.name,
+        labels[op] + "成功",
+      );
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      working(false);
+    }
+  }
+  return (
+    <Modal title={branch.name} close={close} busy={busy}>
+      {!base && (
+        <div className="actionTabs">
+          {(Object.keys(labels) as Edit["op"][]).map((key) => (
+            <button
+              key={key}
+              disabled={busy}
+              className={key === op ? "chosen" : ""}
+              onClick={() => {
+                choose(key);
+                fail("");
+                set(key === "rename" ? branch.name : "");
+              }}
+            >
+              {labels[key]}
+            </button>
+          ))}
+        </div>
+      )}
+      <p>
+        {op === "create"
+          ? "从 " +
+            branch.name +
+            " 的 " +
+            start.oid.slice(0, 8) +
+            " 创建本地分支，工作区保持不变。"
+          : op === "rename"
+            ? "修改本地分支名称，远程分支保持不变。"
+            : op === "delete"
+              ? "删除本地分支 " +
+                branch.name +
+                "（" +
+                branch.oid.slice(0, 8) +
+                "）。仅允许删除已合入当前分支的非当前分支。"
+              : "切换工作区到 " +
+                branch.name +
+                "（" +
+                branch.oid.slice(0, 8) +
+                "）。"}
+      </p>
+      {needsName && (
+        <label>
+          <GitBranch />
+          <input
+            autoFocus
+            placeholder="新分支名，例如 feat/login"
+            disabled={busy}
+            value={name}
+            onChange={(e) => set(e.target.value)}
+          />
+        </label>
+      )}
+      {!repo && demoNote}
+      {error && <p role="alert">{error}</p>}
+      <div className="mergeActions">
+        <button onClick={close} disabled={busy}>
+          取消
+        </button>
+        <button
+          className={op === "delete" ? "danger" : "primary"}
+          disabled={
+            !repo ||
+            busy ||
+            (needsName && !name.trim()) ||
+            (branch.head && (op === "switch" || op === "delete"))
+          }
+          onClick={apply}
+        >
+          {busy ? "执行中…" : "确认" + labels[op]}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+const verbs = { pick: "挑选提交", revert: "撤销提交", restore: "恢复到此版本" };
+export function ChangeDialog({
+  repo,
+  rows,
+  change,
+  close,
+  refresh,
+  resolveConflict,
+}: Props & {
+  change: Change;
+  resolveConflict: (req: ConflictRequest) => void;
+}) {
+  const { source, commit } = change;
+  const [target, choose] = useState(change.target),
+    [action, mode] = useState(change.action);
+  const [busy, working] = useState(false),
+    [error, fail] = useState(""),
+    [plan, set] = useState<Plan>();
+  const args = {
+    request: {
+      path: repo,
+      source: source.name,
+      from: source.oid,
+      target: target.name,
+      to: target.oid,
+    },
+    id: commit.oid,
+    action,
+  };
+  useEffect(() => {
+    let live = true;
+    if (repo)
+      invoke<Plan>("preview_change", args)
+        .then((p) => {
+          if (live) set(p);
+        })
+        .catch((e) => {
+          if (live) fail(String(e));
+        });
+    return () => {
+      live = false;
+    };
+  }, [target, action]);
+  async function apply() {
+    if (!plan || busy || plan.kind !== action) return;
+    working(true);
+    fail("");
+    try {
+      await invoke("apply_change", { ...args, plan });
+      close();
+      void refresh(
+        target.name,
+        verbs[action] + "成功 · " + target.name + " · 未推送",
+      );
+    } catch (e) {
+      fail(String(e));
+      set(undefined);
+      void refresh(target.name);
+    } finally {
+      working(false);
+    }
+  }
+  const conflict = plan?.kind === "conflict";
+  return (
+    <Modal title="提交操作" close={close} busy={busy}>
+      <div className="actionTabs">
+        {(Object.keys(verbs) as Change["action"][]).map((key) => (
+          <button
+            key={key}
+            disabled={busy}
+            className={action === key ? "chosen" : ""}
+            onClick={() => {
+              if (action !== key) {
+                mode(key);
+                set(undefined);
+                fail("");
+              }
+            }}
+          >
+            {key === "pick" ? (
+              <Cherry />
+            ) : key === "revert" ? (
+              <Undo2 />
+            ) : (
+              <History />
+            )}
+            {verbs[key]}
+          </button>
+        ))}
+      </div>
+      <div className="direction">
+        <div>
+          所选提交<strong>{commit.title}</strong>
+          <code>
+            {commit.oid.slice(0, 8)} · {source.name}
+          </code>
+        </div>
+        <ArrowRight />
+        <div>
+          目标分支
+          <select
+            aria-label="目标分支"
+            disabled={busy}
+            value={target.name}
+            onChange={(e) => {
+              choose(rows.find((r) => r.name === e.target.value)!);
+              set(undefined);
+              fail("");
+            }}
+          >
+            {rows.map((r) => (
+              <option key={r.name} value={r.name}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+          <code>{target.oid.slice(0, 8)}</code>
+        </div>
+      </div>
+      <p>
+        {action === "restore"
+          ? "将目标分支所有受 Git 跟踪的文件恢复到这个版本，后续改动将从文件中移除。保留历史并新增一次提交。"
+          : (action === "pick"
+              ? "只将这一次提交的改动应用到目标分支，生成新提交。"
+              : "创建反向提交，撤销所选提交带来的改动，保留历史。") +
+            (commit.parents.includes(" ")
+              ? " 合并提交按第一个父提交计算差异。"
+              : "")}
+      </p>
+      {!repo ? (
+        demoNote
+      ) : error ? (
+        <p role="alert">{error}</p>
+      ) : !plan ? (
+        <p>正在检查文件变化…</p>
+      ) : plan.kind === "same" ? (
+        <p>没有需要应用的改动。</p>
+      ) : (
+        <>
+          {conflict ? (
+            <p role="alert">预计以下文件有冲突，操作已阻止。</p>
+          ) : (
+            <p>执行后停留在 {target.name}，不会推送远程。</p>
+          )}
+          <pre>{plan.files}</pre>
+        </>
+      )}
+      <div className="mergeActions">
+        <button disabled={busy} onClick={close}>
+          取消
+        </button>
+        {conflict ? (
+          <button
+            className="primary"
+            onClick={() => {
+              close();
+              resolveConflict({
+                ...args.request,
+                id: commit.oid,
+                action,
+              });
+            }}
+          >
+            打开三栏冲突对比解决
+          </button>
+        ) : (
+          <button
+            className={action === "pick" ? "primary" : "danger"}
+            disabled={busy || !repo || !!error || plan?.kind !== action}
+            onClick={apply}
+          >
+            {busy ? (
+              <>
+                <Loader2 size={14} className="spin" />
+                正在执行…
+              </>
+            ) : (
+              "确认" + verbs[action]
+            )}
+          </button>
+        )}
+      </div>
+    </Modal>
+  );
+}
+export function Projects({
+  repo,
+  recent,
+  load,
+  choose,
+  forget,
+  busy,
+}: {
+  repo: string;
+  recent: string[];
+  load: (p: string) => void;
+  choose: () => void;
+  forget: (p: string) => void;
+  busy: boolean;
+}) {
+  const [visible, toggle] = useState(false),
+    ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function outside(e: PointerEvent) {
+      if (!ref.current?.contains(e.target as Node)) toggle(false);
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") toggle(false);
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
+  const name = (s: string) => s.split(/[\\/]/).pop() || "orbit-web";
+  return (
+    <div ref={ref} className="projects">
+      <button
+        disabled={busy}
+        className="repo"
+        title={repo || "切换项目"}
+        aria-expanded={visible}
+        onClick={() => toggle(!visible)}
+      >
+        <Box />
+        <span>{name(repo)}</span>
+        {!repo && <small>示例</small>}
+        <ChevronDown size={14} />
+      </button>
+      {visible && (
+        <div className="picker">
+          <button
+            onClick={() => {
+              toggle(false);
+              choose();
+            }}
+          >
+            <FolderOpen />
+            打开本地仓库
+          </button>
+          <h4>最近项目</h4>
+          {[...recent, ""].map((p) => (
+            <div className="projectItem" key={p}>
+              <button
+                title={p || "示例仓库"}
+                onClick={() => {
+                  toggle(false);
+                  load(p);
+                }}
+              >
+                <Box />
+                <span>
+                  {name(p)}
+                  <small>{p || "示例仓库 · 只读"}</small>
+                </span>
+                {p === repo && <Check />}
+              </button>
+              {p && (
+                <button title="从最近项目移除" onClick={() => forget(p)}>
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Snapshot = { branch: string; head: string; tree: string; files: string };
+export function Work({ repo, close, refresh }: Omit<Props, "rows">) {
+  const [state, set] = useState<Snapshot>(),
+    [busy, working] = useState(false),
+    [error, fail] = useState(""),
+    [message, text] = useState("");
+  async function read() {
+    working(true);
+    fail("");
+    try {
+      set(await invoke<Snapshot>("work_status", { path: repo }));
+    } catch (e) {
+      fail(String(e));
+      set(undefined);
+    } finally {
+      working(false);
+    }
+  }
+  useEffect(() => {
+    if (repo) read();
+  }, []);
+  async function run(op: "stage" | "unstage" | "commit", value: string) {
+    if (!state || busy) return;
+    working(true);
+    fail("");
+    try {
+      await invoke("edit_work", { path: repo, expected: state, op, value });
+      if (op === "commit") {
+        close();
+        void refresh(state.branch, "本地提交成功 · 未推送");
+      } else await read();
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      working(false);
+    }
+  }
+  const entries = (state?.files || "").split("\0").filter(Boolean);
+  const staged = entries.filter((s) => ![" ", "?"].includes(s[0]));
+  const pending = entries.filter((s) => s[1] !== " ");
+  function files(items: string[], saved: boolean) {
+    return (
+      <>
+        <h4>
+          {saved ? "已暂存" : "未暂存"} · {items.length}
+        </h4>
+        {items.map((row) => (
+          <div className="fileRow" key={row}>
+            <code>{row[saved ? 0 : 1]}</code>
+            <span>{row.slice(3)}</span>
+            <button
+              disabled={busy}
+              onClick={() => run(saved ? "unstage" : "stage", row.slice(3))}
+            >
+              {saved ? "取消暂存" : "暂存"}
+            </button>
+          </div>
+        ))}
+      </>
+    );
+  }
+  return (
+    <Modal
+      title={"工作区" + (state ? " · " + state.branch : "")}
+      close={close}
+      busy={busy}
+    >
+      {!repo
+        ? demoNote
+        : state && (
+            <>
+              {entries.length ? (
+                <div className="fileList">
+                  {files(pending, false)}
+                  {files(staged, true)}
+                </div>
+              ) : (
+                <p>工作区干净，没有待提交的更改。</p>
+              )}
+              <label>
+                <input
+                  disabled={busy}
+                  placeholder="填写提交信息"
+                  value={message}
+                  onChange={(e) => text(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+      {error && <p role="alert">{error}</p>}
+      {repo && (
+        <div className="mergeActions">
+          <button disabled={busy} onClick={read}>
+            刷新变更
+          </button>
+          <button
+            disabled={busy || !message.trim() || !staged.length || !!error}
+            className="primary"
+            onClick={() => run("commit", message)}
+          >
+            提交已暂存的 {staged.length} 项
+          </button>
+        </div>
+      )}
+    </Modal>
+  );
+}
