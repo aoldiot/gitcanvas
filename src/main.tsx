@@ -119,8 +119,9 @@ function restore(repo: string, rows: Branch[]) {
     .map((name) => rows.findIndex((b) => b.name === name))
     .filter((i) => i >= 0);
   if (keep.length) return keep;
-  const headIdx = rows.findIndex((b) => b.head);
-  return rows.length ? [headIdx >= 0 ? headIdx : 0] : [];
+  const def = defaultBase(rows);
+  const defIdx = rows.findIndex((b) => b.name === def);
+  return rows.length ? [defIdx >= 0 ? defIdx : 0] : [];
 }
 function restoreBase(repo: string, rows: Branch[]) {
   const saved = localStorage.getItem("base:" + repo);
@@ -263,6 +264,12 @@ function App() {
     if (recent[0] && isTauri()) void load(recent[0]);
   }, []);
   const [logs, setLogs] = useState<Record<number, Commit[]>>({});
+  const [historyRemote, setHistoryRemote] = useState<{
+    branch: RemoteBranch;
+    commits: Commit[];
+    loading: boolean;
+  } | null>(null);
+  const historyRemoteReq = useRef(0);
   const [patches, setPatches] = useState<Record<string, string>>({});
   const [batch, setBatch] = useState<{
     source: Branch;
@@ -348,6 +355,7 @@ function App() {
       setOrder(visible);
       select(visible.find((i) => result[i].name === target) ?? visible[0]);
       setOutsideLog(undefined);
+      setHistoryRemote(null);
       I(0);
       if (!sameRepo) {
         locate(0);
@@ -1174,13 +1182,55 @@ function App() {
     setOrder(sorted);
   }
 
+  async function openLocalHistory(i: number) {
+    const row = rows[i];
+    if (!row || !repo) return;
+    setHistoryRemote(null);
+    select(i);
+    setOutsideLog(undefined);
+    I(0);
+    M("history");
+    if (!logs[i]) {
+      try {
+        const items = await reads.history(repo, row.oid);
+        if (activeRepo.current === repo) {
+          setLogs((old) => ({ ...old, [i]: items }));
+        }
+      } catch (e) {
+        say(String(e));
+      }
+    }
+  }
+  async function openRemoteHistory(rb: RemoteBranch) {
+    if (!repo) return;
+    const reqId = ++historyRemoteReq.current;
+    setOutsideLog(undefined);
+    I(0);
+    M("history");
+    setHistoryRemote({ branch: rb, commits: [], loading: true });
+    try {
+      const items = await reads.history(repo, rb.oid);
+      if (reqId === historyRemoteReq.current && activeRepo.current === repo) {
+        setHistoryRemote({ branch: rb, commits: items, loading: false });
+      }
+    } catch (e) {
+      if (reqId === historyRemoteReq.current) {
+        setHistoryRemote({ branch: rb, commits: [], loading: false });
+        say(String(e));
+      }
+    }
+  }
   const allAuthors = useMemo(() => {
     const set = new Set<string>();
-    for (const list of Object.values(logs)) {
+    const lists =
+      mode === "history" && historyRemote
+        ? [historyRemote.commits]
+        : Object.values(logs);
+    for (const list of lists) {
       for (const c of list) if (c.author) set.add(c.author);
     }
     return [...set].sort((a, b) => a.localeCompare(b));
-  }, [logs]);
+  }, [logs, mode, historyRemote]);
 
   const hasFilter = !!(
     filterText.trim() ||
@@ -1202,7 +1252,11 @@ function App() {
     const authorSet = filterAuthors.length ? new Set(filterAuthors) : null;
     const { min: minTime, max: maxTime } = dateFilterBounds(dateFilter);
     const hits = new Set<string>();
-    for (const list of Object.values(logs)) {
+    const lists =
+      mode === "history" && historyRemote
+        ? [historyRemote.commits]
+        : Object.values(logs);
+    for (const list of lists) {
       for (const c of list) {
         if (authorSet && !authorSet.has(c.author)) continue;
         if (minTime > 0 && c.time < minTime) continue;
@@ -1229,6 +1283,8 @@ function App() {
     filterAuthors,
     dateFilter,
     logs,
+    mode,
+    historyRemote,
   ]);
 
   const filterBar = repo ? (
@@ -1408,22 +1464,7 @@ function App() {
           />
         </div>
         {repo && <>
-        <nav>
-          <button
-            className={mode === "canvas" ? "chosen" : ""}
-            onClick={() => M("canvas")}
-          >
-            <Workflow />
-            分支画布
-          </button>
-          <button
-            className={mode === "history" ? "chosen" : ""}
-            onClick={() => M("history")}
-          >
-            <History />
-            提交历史
-          </button>
-        </nav>
+        <div className="headerSpacer" data-tauri-drag-region />
         <div className="headerRight" data-tauri-drag-region>
           {inProgress && (
             <>
@@ -1544,6 +1585,27 @@ function App() {
                   <small className="workCount">{workCount}</small>
                 ) : null}
               </button>
+              <button
+                className={
+                  "workMenuBtn " + (mode === "canvas" ? "activeWork" : "")
+                }
+                onClick={() => {
+                  const def =
+                    base && rows.some((r) => r.name === base)
+                      ? base
+                      : defaultBase(rows);
+                  const defIdx = rows.findIndex((r) => r.name === def);
+                  if (def) setBase(def);
+                  if (defIdx >= 0 && !order.includes(defIdx)) {
+                    setOrder([defIdx, ...order]);
+                  }
+                  M("canvas");
+                  locate((f) => f + 1);
+                }}
+              >
+                <Workflow size={16} />
+                <span>分支画布</span>
+              </button>
               <h4>
                 本地分支 <i />
                 {rows.length}
@@ -1565,28 +1627,27 @@ function App() {
                         className={
                           "branchRow " +
                           (row.head ? "isHead " : "") +
-                          (i === selected && mode !== "work" ? "current" : "")
+                          (mode === "history" && !historyRemote && i === selected
+                            ? "current"
+                            : "")
                         }
                       >
                         <button
                           className="branch"
-                          onClick={() => {
-                            setBase(row.name);
-                            setDiff(null);
-                            setCompare({});
-                            select(i);
-                            setOutsideLog(undefined);
-                            I(0);
-                            setOrder([i]);
-                            showPanel("compare");
-                            M("canvas");
-                            locate((f) => f + 1);
+                          onClick={() => void openLocalHistory(i)}
+                          onDoubleClick={() => {
+                            if (busy) return;
+                            if (row.head) {
+                              say(`当前已在分支 ${row.name}`);
+                            } else {
+                              manage({ branch: row, op: "switch" });
+                            }
                           }}
                           data-destination={i}
                           title={
                             row.name +
-                            (row.head ? "（当前检出分支）" : "") +
-                            " · 右键打开分支菜单"
+                            (row.head ? "（当前检出分支）" : " · 双击检出分支") +
+                            " · 单击查看提交历史，右键打开菜单"
                           }
                         >
                           {row.head ? (
@@ -1664,18 +1725,24 @@ function App() {
                       .map((rb) => (
                         <div
                           key={rb.full}
-                          className="branchRow remoteRow"
+                          className={
+                            "branchRow remoteRow " +
+                            (mode === "history" && historyRemote?.branch.full === rb.full
+                              ? "current"
+                              : "")
+                          }
                           onContextMenu={(e) => openRemoteMenu(e, rb)}
                         >
                           <button
                             className="branch"
-                            disabled={busy||!current}
-                            onClick={()=>current&&setComparison({local:current,remote:rb})}
+                            disabled={busy}
+                            onClick={() => void openRemoteHistory(rb)}
+                            onDoubleClick={() => {
+                              if (!busy) setRemoteEdit({ branch: rb, op: "checkout" });
+                            }}
                             title={
                               rb.full +
-                              " · " +
-                              rb.title +
-                              " · 右键管理远程分支"
+                              " · 单击查看提交历史，双击检出为本地分支，右键管理"
                             }
                           >
                             <Cloud size={14} />
@@ -1795,16 +1862,23 @@ function App() {
           <article className="history">
             {filterBar}
             <HistoryView
-              log={log}
-              activeOid={c?.oid}
+              repo={repo}
+              branchLabel={historyRemote ? historyRemote.branch.full : (b?.name ?? "")}
+              loading={historyRemote ? historyRemote.loading : false}
+              log={historyRemote ? historyRemote.commits : log}
+              activeOid={
+                historyRemote
+                  ? historyRemote.commits[idx]?.oid
+                  : c?.oid
+              }
               rows={rows}
               remoteBranches={remoteInfo?.branches ?? []}
               filterMatched={filterMatched}
               onSelect={(index) => {
                 setOutsideLog(undefined);
                 I(index);
-                showPanel("commit");
               }}
+              onCopyOid={() => say("已复制提交 ID")}
             />
           </article>
         )}
@@ -1820,7 +1894,7 @@ function App() {
             pushAfterCommit={async () => quickRemote("push")}
           />
         )}
-        {repo && right && mode !== "work" && (
+        {repo && right && mode === "canvas" && (
           <>
             <div
               className="resizer"
@@ -2161,7 +2235,7 @@ function App() {
                 </div>
               </div>
             )}
-            {rightTab === "commit" && mode !== "history" && (
+            {rightTab === "commit" && (
               <>
                 <h4>最近提交</h4>
                 {commits}
