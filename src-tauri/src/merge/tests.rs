@@ -826,3 +826,87 @@ fn batch_checks_beyond_canvas_and_rejects_stale_target() {
     r.commit("another", "change");
     assert!(commit::check_picks(&req, &[id]).is_err());
 }
+
+#[test]
+fn update_checked_branches_only() {
+    use crate::update::{update, Target};
+    let r = Repo::new();
+    let old = r.run(&["rev-parse", "main"]);
+    let new = r.run(&["rev-parse", "HEAD"]);
+    r.run(&["remote", "add", "origin", &r.0]);
+    r.run(&["branch", "server", &new]);
+    r.run(&["switch", "main"]);
+    for name in ["ver", "other", "gone", "linked"] {
+        r.run(&["branch", name]);
+    }
+    for name in ["main", "ver", "other", "gone", "linked"] {
+        r.run(&["config", &format!("branch.{name}.remote"), "origin"]);
+        r.run(&[
+            "config",
+            &format!("branch.{name}.merge"),
+            if name == "gone" {
+                "refs/heads/gone-remote"
+            } else {
+                "refs/heads/server"
+            },
+        ]);
+    }
+    r.run(&["worktree", "add", "-q", "linked-tree", "linked"]);
+    let target = |name: &str| Target {
+        name: name.into(),
+        head: name == "main",
+        oid: old.clone(),
+        upstream: if name == "gone" {
+            "origin/gone-remote"
+        } else {
+            "origin/server"
+        }
+        .into(),
+    };
+    fs::write(Path::new(&r.0).join("base"), "dirty").unwrap();
+    let result = update(
+        &r.0,
+        vec![
+            target("main"),
+            target("ver"),
+            target("gone"),
+            target("linked"),
+        ],
+    )
+    .unwrap();
+    assert!(result[0].contains("工作区"), "{result:?}");
+    assert!(result[1].contains("已更新"), "{result:?}");
+    assert!(result[2].contains("获取失败"));
+    assert!(result[3].contains("工作树"));
+    assert_eq!(r.run(&["rev-parse", "ver"]), new);
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), old);
+    assert_eq!(r.run(&["rev-parse", "other"]), old);
+    assert_eq!(r.run(&["branch", "--show-current"]), "main");
+    assert_eq!(
+        fs::read_to_string(Path::new(&r.0).join("base")).unwrap(),
+        "dirty"
+    );
+    r.run(&["restore", "base"]);
+    r.run(&["worktree", "remove", "linked-tree"]);
+    let result = update(&r.0, vec![target("main"), target("linked")]).unwrap();
+    assert!(result.iter().all(|m| m.contains("已更新")), "{result:?}");
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), new);
+    assert_eq!(
+        fs::read_to_string(Path::new(&r.0).join("base")).unwrap(),
+        "new"
+    );
+    r.run(&["switch", "other"]);
+    r.commit("local", "local");
+    let local = r.run(&["rev-parse", "HEAD"]);
+    let result = update(
+        &r.0,
+        vec![Target {
+            head: true,
+            oid: local.clone(),
+            ..target("other")
+        }],
+    )
+    .unwrap();
+    assert!(result[0].contains("分叉"), "{result:?}");
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), local);
+}

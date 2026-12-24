@@ -42,6 +42,7 @@ import {
   GitMerge,
   GitCompareArrows,
   Cloud,
+  CloudDownload,
   Settings2,
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -527,6 +528,43 @@ function App() {
       setBusyText("");
     }
   }
+  const [batchUpdate, setBatchUpdate] = useState<{
+    repo: string;
+    targets: { name: string; oid: string; head: boolean; upstream: string }[];
+    results?: string[];
+    error?: string;
+  }>();
+
+  function previewUpdate() {
+    const tracking = new Map(remoteInfo?.tracking);
+    const targets = order.map((index) => {
+      const { name, oid, head } = rows[index];
+      return { name, oid, head, upstream: tracking.get(name) ?? "" };
+    });
+    setBatchUpdate({ repo, targets });
+  }
+
+  async function updateChecked() {
+    if (!batchUpdate || batchUpdate.repo !== repo || activeRepo.current !== repo ||
+        busy || remoteBusy.current) return;
+    remoteBusy.current = true;
+    B(true);
+    setBusyText("正在获取远程提交并更新勾选的分支…");
+    try {
+      const results = await invoke<string[]>("update_branches", {
+        path: repo, targets: batchUpdate.targets,
+      });
+      if (activeRepo.current === repo) setBatchUpdate({ ...batchUpdate, results });
+    } catch (e) {
+      if (activeRepo.current === repo) setBatchUpdate({ ...batchUpdate, error: String(e) });
+    } finally {
+      if (activeRepo.current === repo) await load(repo, b?.name);
+      remoteBusy.current = false;
+      B(false);
+      setBusyText("");
+    }
+  }
+
   async function quickRemote(
     op: "fetch" | "push",
     choice?: PushTarget,
@@ -1362,12 +1400,12 @@ function App() {
           </button>
           <em />
           <button
-            disabled={busy || !repo}
-            onClick={() => quickRemote("fetch")}
-            title={`获取 ${remoteInfo?.remotes[0]?.name ?? "origin"} 更新 (git fetch --prune)`}
+            disabled={busy || !repo || !remoteInfo || !order.length}
+            onClick={previewUpdate}
+            title={`更新左侧勾选的 ${order.length} 个本地分支（仅快进）`}
           >
-            <Cloud size={15} />
-            获取
+            <CloudDownload size={15} />
+            更新
           </button>
           <button
             disabled={busy || !repo}
@@ -2183,6 +2221,34 @@ function App() {
           </Modal>
         );
       })()}
+      {batchUpdate && batchUpdate.repo === repo && (
+        <Modal title={batchUpdate.results ? "分支更新结果" : `更新勾选的 ${batchUpdate.targets.length} 个分支`}
+          busy={busy} close={() => setBatchUpdate(undefined)}>
+          {!batchUpdate.results && (
+            <p>从各自的远程上游获取最新提交，仅快进更新。分叉的分支会跳过。</p>
+          )}
+          <div className="branchUpdateList">
+            {batchUpdate.targets.map((target, index) => (
+              <div key={target.name}>
+                <strong>{target.name}{target.head && "（当前）"}</strong>
+                <span>{target.upstream ? "← " + target.upstream : "未设置上游，将跳过"}</span>
+                {batchUpdate.results && <small>{batchUpdate.results[index]}</small>}
+              </div>
+            ))}
+          </div>
+          {batchUpdate.error && <p role="alert">{batchUpdate.error}</p>}
+          {busy && <p role="status">{busyText}</p>}
+          <div className="mergeActions">
+            <button disabled={busy} onClick={() => setBatchUpdate(undefined)}>
+              {batchUpdate.results || batchUpdate.error ? "关闭" : "取消"}
+            </button>
+            {!batchUpdate.results && !batchUpdate.error && (
+              <button className="primary" disabled={busy || !batchUpdate.targets.some(t => t.upstream)}
+                onClick={updateChecked}>确认更新</button>
+            )}
+          </div>
+        </Modal>
+      )}
       {pushChoices.length > 0 && (
         <Modal title="确认推送目标" busy={busy} close={() => setPushChoices([])}>
           <p>本地分支 {pushChoices[0].branch} · {pushChoices[0].head.slice(0,8)}</p>

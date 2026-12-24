@@ -3640,3 +3640,24 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   font-size: 12px;
   line-height: 1.5;
 }
+
+.branchUpdateList {
+  max-height: 46vh;
+  overflow: auto;
+  user-select: text;
+}
+.branchUpdateList > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.branchUpdateList span {
+  color: var(--muted);
+}
+.branchUpdateList small {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  white-space: pre-wrap;
+}

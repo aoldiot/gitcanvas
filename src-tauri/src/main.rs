@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod branches;
+mod update;
 mod conflict;
 mod connections;
 mod scan;
@@ -255,6 +256,7 @@ fn main() {
             remote::push_branch,
             remote::remote_info,
             remote::remote_action,
+            update::update_branches,
             connections::probe_repository,
             connections::create_repository,
             scan::scan_repositories,

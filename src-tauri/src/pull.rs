@@ -504,7 +504,7 @@ fn check_collisions(p: &str, old: &str, new: &str) -> Result<(), String> {
 }
 
 // Update the checked-out branch only if its old value is still the previewed one.
-fn install(p: &str, branch: &str, old: &str, new: &str, restoring: bool) -> Result<(), String> {
+pub(crate) fn install(p: &str, branch: &str, old: &str, new: &str, restoring: bool) -> Result<(), String> {
     if clean(p)? != (branch.to_owned(), old.to_owned()) {
         return Err(STALE.into());
     }

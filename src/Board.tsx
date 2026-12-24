@@ -808,7 +808,7 @@ export default function Board({
               <span className="incomingPreview">
                 <strong>{pending.remote.full} · 待拉取 {pending.count}</strong>
                 {pending.items.map(c=><span key={c.oid}><code>{c.oid.slice(0,7)}</code>{c.title}</span>)}
-                <small>{rows[i].head?"点击预览拉取":"点击比较，切换到此分支后可拉取"}</small>
+                <small>{rows[i].head?"点击预览拉取":"点击比较，或用顶部「更新」快进勾选的分支"}</small>
               </span>
             </button>}
             </Fragment>
