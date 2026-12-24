@@ -187,6 +187,15 @@ export default function Board({
   const panMode = hand || spaceHeld;
 
   const [v, view] = useState<View>({ x: 0, y: 0, z: 1 });
+  // Preview the gesture with a transform, then lay out enlarged text and SVGs
+  // at their final size. Keep a full-size layout for very small fit views.
+  const [layoutZoom, setLayoutZoom] = useState(1);
+  useEffect(() => {
+    const next = Math.max(1, v.z);
+    if (next === layoutZoom || !CSS.supports("zoom", "2")) return;
+    const timer = window.setTimeout(() => setLayoutZoom(next), 120);
+    return () => window.clearTimeout(timer);
+  }, [v.z, layoutZoom]);
   const [pickedIds, setPickedIds] = useState<Set<string>>(() => new Set());
   const lastPickedRef = useRef<{ lane: number; oid: string } | null>(null);
   const [batchTarget, setBatchTarget] = useState<string>("");
@@ -681,9 +690,11 @@ export default function Board({
       <div
         className="world"
         style={{
-          left: Math.round(v.x),
-          top: Math.round(v.y),
-          transform: Math.abs(v.z - 1) < 0.005 ? "none" : `scale(${v.z})`,
+          // CSS zoom also scales offsets. Keep the origin in Pixi screen coordinates.
+          left: v.x / layoutZoom,
+          top: v.y / layoutZoom,
+          zoom: layoutZoom,
+          transform: v.z === layoutZoom ? "none" : `scale(${v.z / layoutZoom})`,
         }}
       >
         {baseTip && (
