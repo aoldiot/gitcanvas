@@ -311,3 +311,63 @@ pub(crate) fn list_tracking(p: &str) -> Result<Vec<BranchTrack>, String> {
 pub async fn branch_tracking(path: String) -> Result<Vec<BranchTrack>, String> {
     run_blocking(move || list_tracking(&path)).await
 }
+
+pub(crate) fn list_unpushed(p: &str) -> Result<Vec<String>, String> {
+    let raw = git(
+        p,
+        &[
+            "--no-optional-locks",
+            "for-each-ref",
+            "--format=%(refname:lstrip=2)%00%(upstream:short)",
+            "refs/heads/",
+        ],
+    )?;
+    let mut oids = std::collections::HashSet::new();
+    for line in raw.lines().filter(|l| !l.is_empty()) {
+        let mut parts = line.split('\0');
+        let name = parts.next().unwrap_or("");
+        let upstream = parts.next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let branch_ref = format!("refs/heads/{name}");
+        let out = if !upstream.is_empty() {
+            git(
+                p,
+                &[
+                    "--no-optional-locks",
+                    "rev-list",
+                    "-n",
+                    "120",
+                    &format!("{upstream}..{branch_ref}"),
+                ],
+            )
+            .ok()
+        } else {
+            git(
+                p,
+                &[
+                    "--no-optional-locks",
+                    "rev-list",
+                    "-n",
+                    "120",
+                    &branch_ref,
+                    "--not",
+                    "--remotes",
+                ],
+            )
+            .ok()
+        };
+        if let Some(list) = out {
+            for oid in list.lines().filter(|s| !s.is_empty()) {
+                oids.insert(oid.to_owned());
+            }
+        }
+    }
+    Ok(oids.into_iter().collect())
+}
+
+#[tauri::command]
+pub async fn unpushed_commits(path: String) -> Result<Vec<String>, String> {
+    run_blocking(move || list_unpushed(&path)).await
+}

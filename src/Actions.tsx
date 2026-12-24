@@ -119,11 +119,21 @@ export function BranchDialog({
     ? "分支名无效，请使用如 feat/login 的名称。"
     : rows.some(row => row.name === name) ? "分支名已存在。" : "";
   const start = base ?? branch;
-  async function apply() {
+  const dirtyError =
+    op === "switch" &&
+    !!error &&
+    /未提交|工作区|更改|uncommitted|local changes|clean|stash/i.test(error);
+  async function apply(stashFirst = false) {
     if (busy) return;
     working(true);
     fail("");
     try {
+      if (stashFirst) {
+        await invoke("quick_stash", {
+          path: repo,
+          message: `切换至 ${branch.name} 前自动储藏`,
+        });
+      }
       await invoke("edit_branch", {
         path: repo,
         op: op === "delete" && force ? "forcedelete" : op,
@@ -139,7 +149,9 @@ export function BranchDialog({
           : op === "switch"
             ? branch.name
             : rows.find((b) => b.head)?.name,
-        labels[op] + "成功",
+        stashFirst
+          ? `已自动储藏修改并切换到 ${branch.name}，请到「工作区 → 恢复」自行恢复文件`
+          : labels[op] + "成功",
       );
     } catch (e) {
       fail(String(e));
@@ -195,26 +207,41 @@ export function BranchDialog({
       )}
       {!repo && demoNote}
       {(validation || error) && <p role="alert">{validation || error}</p>}
+      {dirtyError && (
+        <p className="stashReminder">
+          提示：点击「储藏并切换」将自动储藏当前未提交的修改并切换分支。切换完成后，请自行前往「工作区 → 恢复」恢复文件。
+        </p>
+      )}
       <div className="mergeActions">
         <button onClick={close} disabled={busy}>
           取消
         </button>
-        <button
-          className={op === "delete" ? "danger" : "primary"}
-          disabled={
-            !repo ||
-            busy ||
-            (needsName && (!name.trim() || !!validation)) ||
-            (branch.head && (op === "switch" || op === "delete"))
-          }
-          onClick={apply}
-        >
-          {busy
-            ? "执行中…"
-            : op === "delete" && force
-              ? "确认强制删除"
-              : "确认" + labels[op]}
-        </button>
+        {dirtyError ? (
+          <button
+            className="primary"
+            disabled={!repo || busy}
+            onClick={() => void apply(true)}
+          >
+            {busy ? "执行中…" : "储藏并切换"}
+          </button>
+        ) : (
+          <button
+            className={op === "delete" ? "danger" : "primary"}
+            disabled={
+              !repo ||
+              busy ||
+              (needsName && (!name.trim() || !!validation)) ||
+              (branch.head && (op === "switch" || op === "delete"))
+            }
+            onClick={() => void apply(false)}
+          >
+            {busy
+              ? "执行中…"
+              : op === "delete" && force
+                ? "确认强制删除"
+                : "确认" + labels[op]}
+          </button>
+        )}
       </div>
     </Modal>
   );

@@ -205,6 +205,7 @@ function App() {
   const [branchTracks, setBranchTracks] = useState<
     Record<string, { name: string; upstream: string; ahead: number; behind: number }>
   >({});
+  const [unpushed, setUnpushed] = useState<Set<string>>(() => new Set());
   const autoFetchedRepos = useRef<Set<string>>(new Set());
   const [undoInfo, setUndoInfo] = useState<{
     branch: string;
@@ -442,7 +443,10 @@ function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [repo, busy, undoInfo, rows]);
-  async function quickPull(initial?: { remote: string; name: string; cached?: string }) {
+  async function quickPull(
+    initial?: { remote: string; name: string; cached?: string },
+    afterStash = false,
+  ) {
     if (activeRepo.current !== repo) return;
     if (!repo || busy || remoteBusy.current) {
       if (!repo) say("请先打开本地仓库");
@@ -478,7 +482,11 @@ function App() {
       if (plan.incoming === 0) {
         void invoke("pull_cancel", { token: plan.token }).catch(() => {});
         await Promise.all([reloadRemote(repo), reloadTracking(repo)]);
-        say(`${opt.current} 已是最新，无需拉取`);
+        say(
+          afterStash
+            ? `${opt.current} 已是最新，已自动储藏工作区修改，请到「工作区 → 恢复」自行恢复文件`
+            : `${opt.current} 已是最新，无需拉取`,
+        );
         return;
       }
       if (plan.files.length > 0 || !plan.result) {
@@ -500,7 +508,10 @@ function App() {
       const ids = plan.commits
         ? plan.commits.trimEnd().split("\n").filter(Boolean).map(parse).map((c) => c.oid)
         : [];
-      await load(repo, opt.current, false, msg, (fresh) => {
+      const finalMsg = afterStash
+        ? `${msg} · 已自动储藏修改，请到「工作区 → 恢复」自行恢复文件`
+        : msg;
+      await load(repo, opt.current, false, finalMsg, (fresh) => {
         const head = fresh.find((row) => row.head && row.name === opt.current);
         if (head && ids.length) setIntroduced(new Set([...ids, head.oid]));
       });
@@ -999,20 +1010,26 @@ function App() {
   async function reloadTracking(p = repo) {
     if (!p) {
       setBranchTracks({});
+      setUnpushed(new Set());
       return;
     }
     try {
-      const list = await invoke<
-        Array<{ name: string; upstream: string; ahead: number; behind: number }>
-      >("branch_tracking", { path: p });
+      const [list, oids] = await Promise.all([
+        invoke<
+          Array<{ name: string; upstream: string; ahead: number; behind: number }>
+        >("branch_tracking", { path: p }),
+        invoke<string[]>("unpushed_commits", { path: p }).catch(() => []),
+      ]);
       const map: Record<
         string,
         { name: string; upstream: string; ahead: number; behind: number }
       > = {};
       for (const item of list) map[item.name] = item;
       setBranchTracks(map);
+      setUnpushed(new Set(oids));
     } catch {
       setBranchTracks({});
+      setUnpushed(new Set());
     }
   }
   useEffect(() => {
@@ -1342,9 +1359,13 @@ function App() {
           >
             <ArrowDownToLine size={15} />
             拉取
-            {remoteInfo && remoteInfo.behind > 0 && (
-              <small className="badge behind">↓{remoteInfo.behind}</small>
-            )}
+            {(() => {
+              const cnt = Math.max(
+                remoteInfo?.behind ?? 0,
+                current ? (branchTracks[current.name]?.behind ?? 0) : 0,
+              );
+              return cnt > 0 ? <small className="badge behind">{cnt}</small> : null;
+            })()}
           </button>
           <button
             disabled={busy || !repo}
@@ -1353,6 +1374,13 @@ function App() {
           >
             <ArrowUpFromLine size={15} />
             推送
+            {(() => {
+              const cnt = Math.max(
+                remoteInfo?.ahead ?? 0,
+                current ? (branchTracks[current.name]?.ahead ?? 0) : 0,
+              );
+              return cnt > 0 ? <small className="badge ahead">{cnt}</small> : null;
+            })()}
           </button>
           <em />
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
@@ -1472,27 +1500,9 @@ function App() {
                               <ArrowUpRight size={14} />
                             </span>
                           )}
-                          {row.name === base ? (
+                          {row.name === base && (
                             <small className="badge base">基准</small>
-                          ) : compare[row.name] ? (
-                            compare[row.name].ahead === 0 &&
-                            compare[row.name].behind === 0 ? (
-                              <small className="badge synced">同一提交</small>
-                            ) : (
-                              <span className="rowBadges">
-                                {compare[row.name].ahead > 0 && (
-                                  <small className="badge ahead">
-                                    +{compare[row.name].ahead}
-                                  </small>
-                                )}
-                                {compare[row.name].behind > 0 && (
-                                  <small className="badge behind">
-                                    -{compare[row.name].behind}
-                                  </small>
-                                )}
-                              </span>
-                            )
-                          ) : null}
+                          )}
                         </button>
                         <button
                           className="more"
@@ -1614,6 +1624,7 @@ function App() {
                 introduced={introduced}
                 alignMode={alignMode}
                 filterMatched={filterMatched}
+                unpushed={unpushed}
                 onIncoming={(local,remote)=>{
                   if(busy)return;
                   if(local.head)void quickPull(remote);
@@ -2084,26 +2095,77 @@ function App() {
           </div>
         </Modal>
       )}
-      {remoteError && (
-        <Modal title={{push: "推送未完成", fetch: "获取未完成", pull: "拉取未完成"}[remoteError.op]}
-          busy={busy} close={() => setRemoteError(undefined)}>
-          <p role="alert">
-            {remoteError.op === "pull"
-              ? "拉取远程代码失败，请检查工作区状态、网络或权限。"
-              : "请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。"}
-          </p>
-          <details open={remoteError.op === "pull"}><summary>Git 详情</summary><pre>{remoteError.detail}</pre></details>
-          <div className="mergeActions">
-            <button onClick={() => setRemoteError(undefined)}>关闭</button>
-            <button disabled={busy} onClick={() => {
-              const err = remoteError;
-              setRemoteError(undefined);
-              if (err.op === "pull") void quickPull();
-              else void quickRemote(err.op, undefined, err.remote);
-            }}>{remoteError.op === "push" ? "重新预览" : "重试"}</button>
-          </div>
-        </Modal>
-      )}
+      {remoteError && (() => {
+        const isDirty =
+          (remoteError.op === "pull" || remoteError.op === "push") &&
+          /未提交|工作区|更改|uncommitted|local changes|clean|stash/i.test(
+            remoteError.detail,
+          );
+        const opLabel = remoteError.op === "pull" ? "拉取" : "推送";
+        return (
+          <Modal
+            title={{ push: "推送未完成", fetch: "获取未完成", pull: "拉取未完成" }[remoteError.op]}
+            busy={busy}
+            close={() => setRemoteError(undefined)}
+          >
+            <p role="alert">
+              {remoteError.op === "pull"
+                ? "拉取远程代码失败，请检查工作区状态、网络或权限。"
+                : "请检查远程地址、权限和网络。推送结果不确定时，请先获取远程更新。"}
+            </p>
+            <details open={remoteError.op === "pull"}>
+              <summary>Git 详情</summary>
+              <pre>{remoteError.detail}</pre>
+            </details>
+            {isDirty && (
+              <p className="stashReminder">
+                提示：点击「储藏并{opLabel}」将自动储藏当前未提交的修改并继续{opLabel}。完成后请自行前往「工作区 → 恢复」恢复文件。
+              </p>
+            )}
+            <div className="mergeActions">
+              <button onClick={() => setRemoteError(undefined)}>关闭</button>
+              {isDirty ? (
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    const err = remoteError;
+                    setRemoteError(undefined);
+                    try {
+                      await invoke("quick_stash", {
+                        path: repo,
+                        message: `${opLabel}前自动储藏`,
+                      });
+                      await reloadWork();
+                      if (err.op === "pull") void quickPull(undefined, true);
+                      else {
+                        say("已自动储藏工作区修改，推送完成后请到「工作区 → 恢复」自行恢复文件");
+                        void quickRemote("push");
+                      }
+                    } catch (e) {
+                      setRemoteError({ op: err.op, detail: String(e), remote: err.remote });
+                    }
+                  }}
+                >
+                  储藏并{opLabel}
+                </button>
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    const err = remoteError;
+                    setRemoteError(undefined);
+                    if (err.op === "pull") void quickPull();
+                    else void quickRemote(err.op, undefined, err.remote);
+                  }}
+                >
+                  {remoteError.op === "push" ? "重新预览" : "重试"}
+                </button>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
       {pushChoices.length > 0 && (
         <Modal title="确认推送目标" busy={busy} close={() => setPushChoices([])}>
           <p>本地分支 {pushChoices[0].branch} · {pushChoices[0].head.slice(0,8)}</p>

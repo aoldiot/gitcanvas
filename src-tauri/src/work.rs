@@ -508,6 +508,22 @@ pub async fn stash_drop(path: String, stash_ref: String) -> Result<(), String> {
     run_blocking(move || drop_stash_entry(&path, &stash_ref)).await
 }
 
+#[tauri::command]
+pub async fn quick_stash(path: String, message: String) -> Result<(), String> {
+    run_blocking(move || {
+        let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
+        let root = git(&path, &["rev-parse", "--show-toplevel"])?;
+        let p = root.trim_end_matches(['\r', '\n']);
+        if message.trim().is_empty() {
+            git(p, &["stash", "push", "-u"])?;
+        } else {
+            git(p, &["stash", "push", "-u", "-m", message.trim()])?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 // A single window follows the active worktree, including linked worktree indexes.
 static WATCH: std::sync::Mutex<Option<notify::RecommendedWatcher>> = std::sync::Mutex::new(None);
 

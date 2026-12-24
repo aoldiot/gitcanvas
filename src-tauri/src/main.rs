@@ -236,6 +236,7 @@ fn main() {
             conflict::resolve_and_apply,
             branches::edit_branch,
             branches::branch_tracking,
+            branches::unpushed_commits,
             remote::push_targets,
             remote::push_branch,
             remote::remote_info,
@@ -270,7 +271,8 @@ fn main() {
             work::edit_work,
             work::stash_list,
             work::stash_restore_files,
-            work::stash_drop
+            work::stash_drop,
+            work::quick_stash
         ])
         .run(tauri::generate_context!())
         .expect("GitCanvas failed to start")

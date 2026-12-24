@@ -48,6 +48,7 @@ export default function Board({
   incoming, introduced, onIncoming,
   alignMode,
   filterMatched,
+  unpushed,
   onBranchContext,
   onCommitContext,
 }: {
@@ -77,6 +78,7 @@ export default function Board({
   introduced: Set<string>;
   alignMode: AlignMode;
   filterMatched?: Set<string> | null;
+  unpushed?: Set<string>;
   onIncoming: (local:Branch,remote:RemoteBranch)=>void;
   onBranchContext?: (e: React.MouseEvent, branchIndex: number) => void;
   onCommitContext?: (e: React.MouseEvent, branchIndex: number, commit: Commit) => void;
@@ -890,6 +892,7 @@ export default function Board({
                 <code>
                   <span className="authorTag">{c.author}</span>
                   <span className="commitHash">{c.oid.slice(0, 7)}</span>
+                  {unpushed?.has(c.oid) && <i className="commitTag unpushed">待推送</i>}
                   {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
                   {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
                 </code>
