@@ -354,6 +354,59 @@ fn batch_pick_multiple_commits_in_order() {
     assert_eq!(r.run(&["show", "HEAD:a.txt"]), "one");
     assert_eq!(r.run(&["show", "HEAD:b.txt"]), "two");
 }
+#[test]
+fn undo_and_redo_only_unpushed_commits() {
+    use crate::undo::{inspect_undo, run_redo, run_undo};
+    let r = Repo::new();
+    let bare = Repo(
+        std::env::temp_dir()
+            .join(format!(
+                "gc-undo-bare-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ))
+            .to_str()
+            .unwrap()
+            .to_string(),
+    );
+    fs::create_dir(&bare.0).unwrap();
+    git(&bare.0, &["init", "--bare", "-q"]).unwrap();
+    r.run(&["remote", "add", "origin", &bare.0]);
+    r.run(&["checkout", "-q", "main"]);
+    r.run(&["push", "-u", "origin", "main"]);
+
+    // Already pushed -> cannot undo
+    let st0 = inspect_undo(&r.0).unwrap();
+    assert!(!st0.can_undo);
+    assert!(!st0.can_redo);
+    assert!(run_undo(&r.0).is_err());
+
+    // Make 2 unpushed commits -> undo both -> cannot undo pushed commit -> redo both!
+    r.commit("u1.txt", "unpushed-1");
+    let oid1 = r.run(&["rev-parse", "HEAD"]);
+    r.commit("u2.txt", "unpushed-2");
+    let oid2 = r.run(&["rev-parse", "HEAD"]);
+
+    let st1 = inspect_undo(&r.0).unwrap();
+    assert!(st1.can_undo);
+    assert_eq!(st1.undo_count, 2);
+
+    run_undo(&r.0).unwrap();
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), oid1);
+    run_undo(&r.0).unwrap();
+    assert!(!inspect_undo(&r.0).unwrap().can_undo);
+    assert!(run_undo(&r.0).is_err());
+
+    // Redo both commits in exact order
+    let st_redo = inspect_undo(&r.0).unwrap();
+    assert!(st_redo.can_redo);
+    assert_eq!(st_redo.redo_count, 2);
+    run_redo(&r.0).unwrap();
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), oid1);
+    run_redo(&r.0).unwrap();
+    assert_eq!(r.run(&["rev-parse", "HEAD"]), oid2);
+    assert!(!inspect_undo(&r.0).unwrap().can_redo);
+}
 
 #[test]
 fn discard_requires_the_previewed_bytes() {

@@ -19,6 +19,7 @@ import {
   Box,
   Cherry,
   Undo2,
+  Redo2,
   X,
   Flag,
   GitMerge,
@@ -118,6 +119,15 @@ function App() {
   const [compare, setCompare] = useState<Record<string, BranchStatus>>({});
   const [diff, setDiff] = useState<BranchDiff | null>(null);
   const [remoteInfo, setRemoteInfo] = useState<RemoteInfo | null>(null);
+  const [undoInfo, setUndoInfo] = useState<{
+    branch: string;
+    can_undo: boolean;
+    undo_title: string;
+    undo_count: number;
+    can_redo: boolean;
+    redo_title: string;
+    redo_count: number;
+  } | null>(null);
   const [workSnap, setWorkSnap] = useState<WorkSnapshot>();
   const [rightTab, setRightTab] = useState<"compare" | "commit">("compare");
   const [left, L] = useState(true),
@@ -271,10 +281,62 @@ function App() {
       setRemoteInfo(null);
     }
   }
+  async function reloadUndo(p = repo) {
+    if (!p) {
+      setUndoInfo(null);
+      return;
+    }
+    try {
+      setUndoInfo(await invoke("undo_state", { path: p }));
+    } catch {
+      setUndoInfo(null);
+    }
+  }
   useEffect(() => {
     void reloadWork(repo);
     void reloadRemote(repo);
+    void reloadUndo(repo);
   }, [repo, rows]);
+  async function runUndoRedo(kind: "undo" | "redo") {
+    if (!repo || busy) return;
+    B(true);
+    setBusyText(kind === "undo" ? "正在撤销未推送提交…" : "正在恢复已撤销提交…");
+    try {
+      const msg = await invoke<string>(
+        kind === "undo" ? "undo_commit" : "redo_commit",
+        { path: repo },
+      );
+      await load(repo, rows.find((r) => r.head)?.name, false, msg);
+    } catch (e) {
+      say(String(e));
+    } finally {
+      B(false);
+      setBusyText("");
+    }
+  }
+  useEffect(() => {
+    const isTyping = (t: EventTarget | null) =>
+      t instanceof HTMLElement &&
+      (t.tagName === "INPUT" ||
+        t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" ||
+        t.isContentEditable);
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
+      if (isTyping(e.target) || !repo || busy) return;
+      if (e.shiftKey) {
+        if (undoInfo?.can_redo) {
+          e.preventDefault();
+          void runUndoRedo("redo");
+        }
+      } else if (undoInfo?.can_undo) {
+        e.preventDefault();
+        void runUndoRedo("undo");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [repo, busy, undoInfo, rows]);
   async function quickRemote(op: "fetch" | "pull" | "push", choice?: PushTarget) {
     if (activeRepo.current !== repo) return;
     if (!repo || busy) {
@@ -716,6 +778,31 @@ function App() {
           </button>
         </nav>
         <div className="headerRight" data-tauri-drag-region>
+          <button
+            disabled={busy || !repo || !undoInfo?.can_undo}
+            onClick={() => void runUndoRedo("undo")}
+            title={
+              undoInfo?.can_undo
+                ? `撤销未推送提交：${undoInfo.undo_title} (⌘Z)`
+                : "没有可撤销的未推送提交（已推送提交不可撤销）"
+            }
+          >
+            <Undo2 size={15} />
+            撤销
+          </button>
+          <button
+            disabled={busy || !repo || !undoInfo?.can_redo}
+            onClick={() => void runUndoRedo("redo")}
+            title={
+              undoInfo?.can_redo
+                ? `恢复已撤销提交：${undoInfo.redo_title} (⌘⇧Z)`
+                : "没有可恢复的提交"
+            }
+          >
+            <Redo2 size={15} />
+            恢复
+          </button>
+          <em />
           <button
             disabled={busy || !repo}
             onClick={() => quickRemote("fetch")}

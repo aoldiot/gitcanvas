@@ -3,6 +3,7 @@ mod branches;
 mod conflict;
 mod merge;
 mod remote;
+mod undo;
 mod work;
 use std::{
     io::Read,
@@ -160,6 +161,9 @@ fn main() {
             remote::commit_list,
             remote::commit_files,
             remote::commit_file_diff,
+            undo::undo_state,
+            undo::undo_commit,
+            undo::redo_commit,
             work::work_status,
             work::file_diff,
             work::edit_work
