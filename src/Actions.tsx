@@ -413,7 +413,11 @@ export function ChangeDialog({
       ) : !plan ? (
         <p>正在检查文件变化…</p>
       ) : plan.kind === "same" ? (
-        <p>没有需要应用的改动。</p>
+        <p>
+          {action === "pick"
+            ? `目标分支 ${target.name} 已包含此次提交的全部代码改动，无需重复挑选。`
+            : "没有需要应用的改动。"}
+        </p>
       ) : (
         <>
           {conflict ? (

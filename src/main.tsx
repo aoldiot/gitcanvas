@@ -1339,21 +1339,6 @@ function App() {
           title="按提交用户多选筛选"
         />
         <DateRangePicker value={dateFilter} onChange={setDateFilter} />
-        {hasFilter && (
-          <>
-            <span className="badge base">命中 {filterMatched?.size ?? 0}</span>
-            <button
-              className="filterClear"
-              onClick={() => {
-                setFilterText("");
-                setFilterAuthors([]);
-                setDateFilter(emptyDateFilter);
-              }}
-            >
-              重置
-            </button>
-          </>
-        )}
       </div>
     </div>
   ) : null;
