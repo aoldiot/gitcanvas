@@ -124,12 +124,13 @@ em {
 main {
   display: grid;
   height: 100vh;
-  grid-template-rows: 58px 1fr 28px;
+  grid-template-rows: 52px 1fr 28px;
 }
 header {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  height: 52px;
   border-bottom: 1px solid var(--line);
   padding: 0 14px;
   gap: 8px;
@@ -1455,19 +1456,18 @@ button:disabled {
 .workMenuBtn {
   width: 100%;
   justify-content: flex-start;
-  padding: 9px 11px;
-  margin-bottom: 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--bg);
+  padding: 9px 10px;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
   font-weight: 550;
 }
 .workMenuBtn:hover {
-  border-color: var(--accent);
+  background: var(--soft);
 }
 .workMenuBtn.activeWork {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: var(--accent);
   color: var(--text);
 }
 .workMenuBtn svg {
@@ -2392,8 +2392,8 @@ button:disabled {
 .commitHash {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
   font-size: 11px;
-  font-weight: 500;
-  color: light-dark(#4f46e5, #c4b5fd);
+  font-weight: 400;
+  color: var(--muted);
   padding: 0 !important;
   flex: none !important;
 }
@@ -2710,22 +2710,23 @@ button:disabled {
   flex: none !important;
   padding: 0 !important;
 }
+.headTagIcon {
+  color: #f0b429;
+  fill: #f0b429;
+}
 .syncIcon {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none !important;
   padding: 0 !important;
+  background: transparent;
 }
 .syncIcon.pull {
-  background: light-dark(#ffedd5, #432810);
-  color: light-dark(#c2410c, #ffc88a);
+  color: light-dark(#2563eb, #60a5fa);
 }
 .syncIcon.push {
-  background: light-dark(#dcfce7, #143d2b);
-  color: light-dark(#15803d, #7bf0b8);
+  color: light-dark(#16a34a, #4ade80);
 }
 .workGroupActions {
   display: flex;

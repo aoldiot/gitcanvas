@@ -47,6 +47,9 @@ import {
   User,
   Calendar,
   ArrowUpDown,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Tag,
 } from "lucide-react";
 import type { AlignMode } from "./tree";
 import {
@@ -1255,9 +1258,6 @@ function App() {
             推送
           </button>
           <em />
-          <button disabled={busy} title="打开仓库" onClick={choose}>
-            <FolderOpen />
-          </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
           </button>
@@ -1292,23 +1292,8 @@ function App() {
                   <small>读取中…</small>
                 ) : workCount > 0 ? (
                   <small className="workCount">{workCount}</small>
-                ) : (
-                  <small className="badge synced">干净</small>
-                )}
+                ) : null}
               </button>
-              <label>
-                <Search />
-                <input
-                  value={query}
-                  placeholder="搜索分支"
-                  onChange={(e) => Q(e.target.value)}
-                />
-                {query && (
-                  <button onClick={() => Q("")}>
-                    <X />
-                  </button>
-                )}
-              </label>
               <h4>
                 本地分支 <i />
                 {order.length} / {rows.length}
@@ -1355,11 +1340,12 @@ function App() {
                             " · 右键打开分支菜单"
                           }
                         >
-                          <GitBranch style={{ color: colors[i % 5] }} />
-                          <span>{row.name}</span>
-                          {row.head && (
-                            <small className="headPill">当前</small>
+                          {row.head ? (
+                            <Tag size={14} className="headTagIcon" />
+                          ) : (
+                            <GitBranch style={{ color: colors[i % 5] }} />
                           )}
+                          <span>{row.name}</span>
                           {branchTracks[row.name]?.behind > 0 && (
                             <span
                               className="syncIcon pull"
@@ -1375,7 +1361,7 @@ function App() {
                                 }
                               }}
                             >
-                              <ArrowDownToLine size={12} />
+                              <ArrowDownLeft size={14} />
                             </span>
                           )}
                           {branchTracks[row.name]?.ahead > 0 && (
@@ -1387,7 +1373,7 @@ function App() {
                                 if (row.head) void quickRemote("push");
                               }}
                             >
-                              <ArrowUpFromLine size={12} />
+                              <ArrowUpRight size={14} />
                             </span>
                           )}
                           {row.name === base ? (
