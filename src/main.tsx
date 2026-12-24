@@ -1686,9 +1686,6 @@ function App() {
                               <ArrowUpRight size={14} />
                             </span>
                           )}
-                          {row.name === base && (
-                            <small className="badge base">基准</small>
-                          )}
                         </button>
                         <button
                           className="more"
@@ -2264,12 +2261,19 @@ function App() {
         )}
         <em />
         画布 {order.length} / {rows.length} 个分支
-        <em />
         {workError ? (
-          <button className="retryStatus" title={workError} onClick={() => void reloadWork()}>
-            工作区读取失败 · 重试
-          </button>
-        ) : !workSnap ? "正在读取工作区…" : `${workCount ? "未提交更改 "+workCount : "工作区干净"} · ${workLoading ? "刷新中…" : workTime}`}
+          <>
+            <em />
+            <button className="retryStatus" title={workError} onClick={() => void reloadWork()}>
+              工作区读取失败 · 重试
+            </button>
+          </>
+        ) : workCount > 0 ? (
+          <>
+            <em />
+            未提交更改 {workCount}
+          </>
+        ) : null}
         </>}
         <i />
         {repo && workSnap && !workError && <u />}
