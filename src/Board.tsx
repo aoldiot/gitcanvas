@@ -1044,6 +1044,16 @@ export default function Board({
           </div>
         </details>
       </div>
+      <div className="legendBar" onPointerDown={(e) => e.stopPropagation()}>
+        <span className="legend">
+          <i className="dot ahead" />
+          领先/多出
+        </span>
+        <span className="legend">
+          <i className="dot behind" />
+          落后/缺少
+        </span>
+      </div>
       <div className="tools" onPointerDown={(e) => e.stopPropagation()}>
         <button
           title="选择分支"
@@ -1103,6 +1113,12 @@ export default function Board({
         </span>
         <span>
           <kbd>Shift</kbd>+<kbd>单击</kbd> 首尾连选
+        </span>
+        <span>
+          <kbd>⌘</kbd>+<kbd>Z</kbd> 撤销
+        </span>
+        <span>
+          <kbd>⌘</kbd>+<kbd>⇧</kbd>+<kbd>Z</kbd> 恢复
         </span>
         <span>
           <kbd>Space</kbd> 抓手平移

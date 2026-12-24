@@ -395,6 +395,32 @@ export function ChangeDialog({
     </Modal>
   );
 }
+const avatarPalette = [
+  "#7c6af7",
+  "#389afc",
+  "#20bc93",
+  "#f49b46",
+  "#df77bc",
+  "#e56b6f",
+  "#2ec4b6",
+  "#7cb518",
+];
+
+export function ProjectAvatar({ name }: { name: string }) {
+  const trimmed = name.replace(/\s+/g, "");
+  const ch = trimmed ? Array.from(trimmed)[0].toUpperCase() : "G";
+  let hash = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    hash = (hash * 31 + trimmed.charCodeAt(i)) >>> 0;
+  }
+  const bg = avatarPalette[hash % avatarPalette.length];
+  return (
+    <span className="projAvatar" style={{ background: bg }}>
+      {ch}
+    </span>
+  );
+}
+
 export function Projects({
   repo,
   recent,
@@ -436,7 +462,7 @@ export function Projects({
         aria-expanded={visible}
         onClick={() => toggle(!visible)}
       >
-        <Box />
+        {repo ? <ProjectAvatar name={name(repo)} /> : <Box />}
         <span>{name(repo)}</span>
         <ChevronDown size={14} />
       </button>
@@ -462,7 +488,7 @@ export function Projects({
                     load(p);
                   }}
                 >
-                  <Box />
+                  <ProjectAvatar name={name(p)} />
                   <span>
                     {name(p)}
                     <small>{p}</small>

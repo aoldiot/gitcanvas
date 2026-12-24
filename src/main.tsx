@@ -40,6 +40,7 @@ import {
   Modal,
   BranchDialog,
   ChangeDialog,
+  ProjectAvatar,
   Projects,
   type Change,
   OperationError,
@@ -1159,13 +1160,16 @@ function App() {
               {recent.length > 0 && (
                 <div className="emptyRecent">
                   <h4>最近项目</h4>
-                  {recent.slice(0, 5).map((p) => (
-                    <button key={p} onClick={() => load(p)}>
-                      <Box size={14} />
-                      <span title={p}>{p.split(/[\\/]/).pop()}</span>
-                      <small>{p}</small>
-                    </button>
-                  ))}
+                  {recent.slice(0, 5).map((p) => {
+                    const label = p.split(/[\\/]/).pop() || p;
+                    return (
+                      <button key={p} onClick={() => load(p)}>
+                        <ProjectAvatar name={label} />
+                        <span title={p}>{label}</span>
+                        <small>{p}</small>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
