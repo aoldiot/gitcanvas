@@ -1,6 +1,6 @@
 import { invalidBranch } from "./workModel";
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Cloud, FolderOpen, Loader2, Plus, RefreshCw } from "lucide-react";
 import { Modal } from "./Actions";

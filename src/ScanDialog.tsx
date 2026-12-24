@@ -1,6 +1,7 @@
 import { searchRepositories } from "./repositorySearch";
 import { useEffect, useRef, useState } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderSearch, Loader2 } from "lucide-react";
 import { Modal } from "./Actions";

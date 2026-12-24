@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import { Modal } from "./Actions";
 import type { Branch, Commit } from "./data";
 

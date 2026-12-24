@@ -3474,3 +3474,33 @@ header .projects {
   padding: 6px 10px;
   pointer-events: none;
 }
+button.updateNotice, .updatePanel button.primary {
+  background: #644ad0;
+  color: white;
+  width: auto;
+  padding: 6px 12px;
+}
+.updateAuto, .updateActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.updateAuto input, .updatePanel progress { accent-color: var(--accent); }
+.updatePanel {
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.updatePanel progress { width: 100%; }
+.updatePanel [role="alert"] { color: light-dark(#b42730, #ff989f); }
+.updateNotes {
+  white-space: pre-wrap;
+  max-height: 100px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.updateActions, .updatePanel > button { margin-top: 10px; }
+.headerRight > button.updateNotice { color: white; }

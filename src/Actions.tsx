@@ -1,7 +1,7 @@
 import { invalidBranch } from "./workModel";
 import { repositoryName, searchRepositories } from "./repositorySearch";
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import {
   FolderOpen,
   Plus,

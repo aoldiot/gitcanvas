@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import { GitCompareArrows, X } from "lucide-react";
 import { parse, type Branch, type Commit } from "./data";
 import { each, readRepository } from "./repository";

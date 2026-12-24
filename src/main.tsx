@@ -1,3 +1,4 @@
+import { useUpdates } from "./Updates";
 import { BatchPreview } from "./BatchPreview";
 import { useWorkStatus } from "./useWorkStatus";
 import { mergeLabel } from "./workModel";
@@ -8,7 +9,8 @@ import { PullDialog } from "./PullDialog";
 import { each, repositoryReads } from "./repository";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef, useMemo } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   GitBranch,
@@ -893,6 +895,8 @@ function App() {
       .catch(() => say("无法访问剪贴板"));
   }
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const updates = useUpdates();
+  const [showUpdates, setShowUpdates] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => {
     applySettings(settings);
@@ -1162,6 +1166,16 @@ function App() {
         })}
     </div>
   );
+  const updateControls = (<>
+          {updates.notice && !settingsOpen && <button className="updateNotice" onClick={() => {
+            setShowUpdates(true);
+            setSettingsOpen(true);
+            updates.dismiss();
+          }}>{updates.installed ? "重启生效" : "发现新版本"}</button>}
+          <button title="设置 (⌘,)" onClick={() => setSettingsOpen(true)}>
+            <Settings size={16} />
+          </button>
+  </>);
   return (
     <main style={{ "--c": colors[selected % 5] } as React.CSSProperties}>
       <header
@@ -1261,14 +1275,13 @@ function App() {
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
           </button>
-          <button title="设置 (⌘,)" onClick={() => setSettingsOpen(true)}>
-            <Settings size={16} />
-          </button>
+          {updateControls}
           <button title={right ? "收起详情" : "展开详情"} onClick={() => toggleRight(!right)}>
             <PanelRight />
           </button>
         </div>
         </>}
+      {!repo && <div className="headerRight" style={{gridColumn: 3}}>{updateControls}</div>}
       </header>
       <section>
         {repo && left && (
@@ -2122,9 +2135,11 @@ function App() {
       )}
       {settingsOpen && (
         <SettingsDialog
+          updates={updates.panel}
+          showUpdates={showUpdates}
           settings={settings}
           update={setSettings}
-          close={() => setSettingsOpen(false)}
+          close={() => { setSettingsOpen(false); setShowUpdates(false); }}
         />
       )}
       {ctxMenu && (

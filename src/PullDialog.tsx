@@ -1,6 +1,6 @@
 import { mergeLabel } from "./workModel";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import {
   ArrowDownToLine,
   ArrowRight,

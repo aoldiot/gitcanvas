@@ -56,16 +56,20 @@ const accents = [
 type Tab = "appearance" | "shortcuts" | "about";
 
 export function SettingsDialog({
+  updates,
+  showUpdates,
   settings,
   update,
   close,
 }: {
+  updates: React.ReactNode;
+  showUpdates: boolean;
   settings: AppSettings;
   update: (next: AppSettings) => void;
   close: () => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<Tab>("appearance");
+  const [tab, setTab] = useState<Tab>(showUpdates ? "about" : "appearance");
 
   useEffect(() => {
     const el = modal.current!;
@@ -114,7 +118,7 @@ export function SettingsDialog({
             onClick={() => setTab("about")}
           >
             <Info size={15} />
-            <span>关于</span>
+            <span>关于与更新</span>
           </button>
         </aside>
 
@@ -220,18 +224,8 @@ export function SettingsDialog({
 
           {tab === "about" && (
             <>
-              <h4>关于 GitCanvas</h4>
-              <p className="aboutText">
-                GitCanvas 是一款基于 Rust + Tauri + React + PixiJS
-                构建的跨平台可视化画布 Git 桌面客户端，支持多分支对比对齐、拖拽合并与
-                IDEA 风格冲突解决。
-              </p>
-              <dl className="aboutMeta">
-                <dt>版本</dt>
-                <dd>v0.1.0</dd>
-                <dt>仓库</dt>
-                <dd>github.com/aoldiot/gitcanvas</dd>
-              </dl>
+              {updates}
+              <p className="aboutText">GitCanvas · 可视化 Git 桌面客户端<br/>github.com/aoldiot/gitcanvas</p>
             </>
           )}
         </div>

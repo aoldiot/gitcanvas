@@ -1,6 +1,6 @@
 {
   "productName": "GitCanvas",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "dev.gitcanvas.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -23,11 +23,15 @@
       "capabilities": [
         {
           "identifier": "main",
-          "windows": ["main"],
+          "windows": [
+            "main"
+          ],
           "permissions": [
             "core:default",
             "core:window:allow-start-dragging",
-            "dialog:allow-open"
+            "dialog:allow-open",
+            "updater:default",
+            "process:allow-restart"
           ]
         }
       ]
@@ -35,7 +39,20 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
-    "icon": ["icons/icon.icns", "icons/icon.png"]
+    "targets": [
+      "app"
+    ],
+    "icon": [
+      "icons/icon.icns",
+      "icons/icon.png"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVGQ0RCNTQ1RjdERDg1MTgKUldRWWhkMzNSYlhON3dwRXp6Zyt3UGx1MlFmUDN0d2JReGNFTW5hUE5iZmlkcmNmNGVReGRLc3EK",
+      "endpoints": [
+        "https://github.com/aoldiot/gitcanvas/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

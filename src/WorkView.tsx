@@ -2,7 +2,7 @@ import { Modal } from "./Actions";
 import { WorkDiff } from "./WorkDiff";
 import { workFiles } from "./workModel";
 import { useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import {
   Archive,
   ArchiveRestore,

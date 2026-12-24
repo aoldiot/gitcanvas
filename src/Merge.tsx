@@ -1,6 +1,6 @@
 import { mergeLabel } from "./workModel";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import { GitMerge, X, AlertTriangle, Loader2 } from "lucide-react";
 import { parse, type Branch, type Commit } from "./data";
 import type { ConflictRequest } from "./ConflictMerge";

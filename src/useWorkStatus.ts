@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./gitInvoke";
 import type { WorkSnapshot } from "./WorkView";
 
 // Serialize listener replacement so a late registration cannot follow an old repo.

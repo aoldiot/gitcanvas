@@ -1,0 +1,40 @@
+name: Release GitCanvas
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check version and install tools
+        run: |
+          test "$(uname -m)" = arm64
+          node scripts/release.mjs check "$GITHUB_REF_NAME"
+          npm install --global pnpm@11.9.0
+          pnpm install --frozen-lockfile
+          rustup update stable --no-self-update
+          rustup default stable
+      - name: Test
+        run: node --test tests/*.mjs
+      - name: Build and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          pnpm tauri build --config src-tauri/release.conf.json
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release.mjs manifest "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "GitCanvas $GITHUB_REF_NAME" --notes-file dist/release-notes.md dist/publish/*
