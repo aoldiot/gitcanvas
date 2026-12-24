@@ -7,7 +7,7 @@ import { RemoteCompare, useTracking } from "./RemoteCompare";
 import { PullDialog } from "./PullDialog";
 import { each, repositoryReads } from "./repository";
 import { createRoot } from "react-dom/client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -43,7 +43,17 @@ import {
   GitBranchPlus,
   Download,
   Loader2,
+  Settings,
+  User,
+  Calendar,
+  Folder,
 } from "lucide-react";
+import {
+  applySettings,
+  loadSettings,
+  SettingsDialog,
+  type AppSettings,
+} from "./Settings";
 import { Merge, type Pair } from "./Merge";
 import {
   Modal,
@@ -852,28 +862,242 @@ function App() {
       .then(() => say("已复制提交 ID"))
       .catch(() => say("无法访问剪贴板"));
   }
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    applySettings(settings);
+    localStorage.setItem("gitcanvas:settings", JSON.stringify(settings));
+  }, [settings]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // IDEA-style Git content filter state
+  const [filterText, setFilterText] = useState("");
+  const [filterRegex, setFilterRegex] = useState(false);
+  const [filterCase, setFilterCase] = useState(false);
+  const [filterAuthor, setFilterAuthor] = useState("");
+  const [filterDays, setFilterDays] = useState(0);
+  const [filterPath, setFilterPath] = useState("");
+  const [pathMatchedOids, setPathMatchedOids] = useState<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!repo || !filterPath.trim()) {
+      setPathMatchedOids(null);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      const tipOids = order.map((i) => rows[i]?.oid).filter(Boolean);
+      invoke<string[]>("filter_path_commits", {
+        path: repo,
+        oids: tipOids,
+        filePath: filterPath.trim(),
+      })
+        .then((list) => {
+          if (live) setPathMatchedOids(new Set(list));
+        })
+        .catch(() => {
+          if (live) setPathMatchedOids(new Set());
+        });
+    }, 280);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [repo, filterPath, order, rows]);
+
+  const allAuthors = useMemo(() => {
+    const set = new Set<string>();
+    for (const list of Object.values(logs)) {
+      for (const c of list) if (c.author) set.add(c.author);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [logs]);
+
+  const hasFilter = !!(
+    filterText.trim() ||
+    filterAuthor ||
+    filterDays > 0 ||
+    filterPath.trim()
+  );
+
+  const filterMatched = useMemo(() => {
+    if (!hasFilter) return null;
+    const text = filterText.trim();
+    let re: RegExp | null = null;
+    if (text && filterRegex) {
+      try {
+        re = new RegExp(text, filterCase ? "" : "i");
+      } catch {
+        re = null;
+      }
+    }
+    const nowSec = Date.now() / 1000;
+    const minTime = filterDays > 0 ? nowSec - filterDays * 86400 : 0;
+    const hits = new Set<string>();
+    for (const list of Object.values(logs)) {
+      for (const c of list) {
+        if (filterAuthor && c.author !== filterAuthor) continue;
+        if (minTime > 0 && c.time < minTime) continue;
+        if (pathMatchedOids && !pathMatchedOids.has(c.oid)) continue;
+        if (text) {
+          const hay = `${c.title} ${c.oid}`;
+          if (filterRegex) {
+            if (!re || !re.test(hay)) continue;
+          } else if (filterCase) {
+            if (!hay.includes(text)) continue;
+          } else if (!hay.toLowerCase().includes(text.toLowerCase())) {
+            continue;
+          }
+        }
+        hits.add(c.oid);
+      }
+    }
+    return hits;
+  }, [
+    hasFilter,
+    filterText,
+    filterRegex,
+    filterCase,
+    filterAuthor,
+    filterDays,
+    pathMatchedOids,
+    logs,
+  ]);
+
+  const filterBar = repo ? (
+    <div className="gitFilterBar">
+      <div className="filterSearchBox">
+        <Search size={13} />
+        <input
+          value={filterText}
+          placeholder="筛选提交信息或 Hash…"
+          onChange={(e) => setFilterText(e.target.value)}
+        />
+        {filterText && (
+          <button
+            className="filterMiniBtn"
+            title="清空关键词"
+            onClick={() => setFilterText("")}
+          >
+            <X size={12} />
+          </button>
+        )}
+        <button
+          className={"filterToggle " + (filterRegex ? "on" : "")}
+          title="正则表达式匹配 (.*)"
+          onClick={() => setFilterRegex(!filterRegex)}
+        >
+          .*
+        </button>
+        <button
+          className={"filterToggle " + (filterCase ? "on" : "")}
+          title="区分大小写 (Cc)"
+          onClick={() => setFilterCase(!filterCase)}
+        >
+          Cc
+        </button>
+      </div>
+      <div className="filterSelect">
+        <User size={13} />
+        <select
+          aria-label="按用户筛选"
+          value={filterAuthor}
+          onChange={(e) => setFilterAuthor(e.target.value)}
+        >
+          <option value="">全部用户</option>
+          {allAuthors.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="filterSelect">
+        <Calendar size={13} />
+        <select
+          aria-label="按日期筛选"
+          value={filterDays}
+          onChange={(e) => setFilterDays(Number(e.target.value))}
+        >
+          <option value={0}>全部日期</option>
+          <option value={1}>最近 1 天</option>
+          <option value={3}>最近 3 天</option>
+          <option value={7}>最近 7 天</option>
+          <option value={30}>最近 30 天</option>
+        </select>
+      </div>
+      <div className="filterPathBox">
+        <Folder size={13} />
+        <input
+          value={filterPath}
+          placeholder="路径筛选，如 src/"
+          onChange={(e) => setFilterPath(e.target.value)}
+        />
+        {filterPath && (
+          <button
+            className="filterMiniBtn"
+            title="清空路径"
+            onClick={() => setFilterPath("")}
+          >
+            <X size={12} />
+          </button>
+        )}
+      </div>
+      {hasFilter && (
+        <>
+          <span className="badge base">命中 {filterMatched?.size ?? 0} 条</span>
+          <button
+            className="filterClear"
+            onClick={() => {
+              setFilterText("");
+              setFilterAuthor("");
+              setFilterDays(0);
+              setFilterPath("");
+            }}
+          >
+            重置
+          </button>
+        </>
+      )}
+    </div>
+  ) : null;
+
   const commits = (
     <div className="timeline">
-      {log.map((item, i) => (
-        <button
-          key={item.oid}
-          className={idx === i ? "current" : ""}
-          onClick={() => {
-            setOutsideLog(undefined);
-            I(i);
-            showPanel("commit");
-          }}
-        >
-          <GitCommitHorizontal />
-          <span>
-            {item.title}
-            <footer>
-              <code>{item.oid.slice(0, 7)}</code> · {item.author} ·{" "}
-              {ago(item.time)}
-            </footer>
-          </span>
-        </button>
-      ))}
+      {log
+        .filter((item) => !filterMatched || filterMatched.has(item.oid))
+        .map((item) => {
+          const i = log.findIndex((x) => x.oid === item.oid);
+          return (
+            <button
+              key={item.oid}
+              className={idx === i ? "current" : ""}
+              onClick={() => {
+                setOutsideLog(undefined);
+                I(i);
+                showPanel("commit");
+              }}
+            >
+              <GitCommitHorizontal />
+              <span>
+                {item.title}
+                <footer>
+                  <code>{item.oid.slice(0, 7)}</code> · {item.author} ·{" "}
+                  {ago(item.time)}
+                </footer>
+              </span>
+            </button>
+          );
+        })}
     </div>
   );
   return (
@@ -977,6 +1201,9 @@ function App() {
           </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
+          </button>
+          <button title="设置 (⌘,)" onClick={() => setSettingsOpen(true)}>
+            <Settings size={16} />
           </button>
           <button title={right ? "收起详情" : "展开详情"} onClick={() => toggleRight(!right)}>
             <PanelRight />
@@ -1172,54 +1399,58 @@ function App() {
             />
           </>
         )}
-        <article hidden={mode !== "canvas"}>
+        <article className="canvasPane" hidden={mode !== "canvas"}>
           {repo && rows.length > 0 ? (
-            <Board
-              key={repo}
-              visible={mode === "canvas"}
-              transfer={(i, c, j, action) => {
-                if (!busy)
-                  request({
-                    source: rows[i],
-                    commit: c,
-                    target: rows[j],
-                    action,
-                  });
-              }}
-              merge={(i, j) => {
-                if (!busy) merging({ source: rows[i], target: rows[j] });
-              }}
-              batchPick={(from, commits, to) => {
-                if (!busy && rows[from] && rows[to] && from !== to && commits.length) {
-                  setBatch({source: rows[from], target: rows[to], commits});
-                }
-              }}
-              rows={rows}
-              selected={selected}
-              select={(i, index, showDiff) => {
-                pick(i, index);
-                showPanel(showDiff ? "compare" : "commit");
-              }}
-              order={order}
-              reorder={setOrder}
-              patches={patches}
-              logs={logs}
-              active={c?.oid}
-              focus={focus}
-              base={base}
-              setBase={chooseBase}
-              compare={compare}
-              diff={diff}
-              incoming={incoming}
-              introduced={introduced}
-              onIncoming={(local,remote)=>{
-                if(busy)return;
-                if(local.head)setPullOpen({initial:remote});
-                else setComparison({local,remote});
-              }}
-              onBranchContext={openBranchMenu}
-              onCommitContext={openCommitMenu}
-            />
+            <>
+              {filterBar}
+              <Board
+                key={repo}
+                visible={mode === "canvas"}
+                transfer={(i, c, j, action) => {
+                  if (!busy)
+                    request({
+                      source: rows[i],
+                      commit: c,
+                      target: rows[j],
+                      action,
+                    });
+                }}
+                merge={(i, j) => {
+                  if (!busy) merging({ source: rows[i], target: rows[j] });
+                }}
+                batchPick={(from, commits, to) => {
+                  if (!busy && rows[from] && rows[to] && from !== to && commits.length) {
+                    setBatch({source: rows[from], target: rows[to], commits});
+                  }
+                }}
+                rows={rows}
+                selected={selected}
+                select={(i, index, showDiff) => {
+                  pick(i, index);
+                  showPanel(showDiff ? "compare" : "commit");
+                }}
+                order={order}
+                reorder={setOrder}
+                patches={patches}
+                logs={logs}
+                active={c?.oid}
+                focus={focus}
+                base={base}
+                setBase={chooseBase}
+                compare={compare}
+                diff={diff}
+                incoming={incoming}
+                introduced={introduced}
+                filterMatched={filterMatched}
+                onIncoming={(local,remote)=>{
+                  if(busy)return;
+                  if(local.head)setPullOpen({initial:remote});
+                  else setComparison({local,remote});
+                }}
+                onBranchContext={openBranchMenu}
+                onCommitContext={openCommitMenu}
+              />
+            </>
           ) : (
             <div className="emptyRepo">
               <Box size={36} />
@@ -1254,6 +1485,7 @@ function App() {
         </article>
         {mode === "history" && (
           <article className="history">
+            {filterBar}
             <h3>{b ? b.name + " · 最近提交" : "提交历史"}</h3>
             {commits}
           </article>
@@ -1800,6 +2032,13 @@ function App() {
           refresh={() => load(repo, conflictReq.target)}
           close={() => setConflictReq(null)}
           done={(msg) => void load(repo, conflictReq.target, false, msg)}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDialog
+          settings={settings}
+          update={setSettings}
+          close={() => setSettingsOpen(false)}
         />
       )}
       {ctxMenu && (

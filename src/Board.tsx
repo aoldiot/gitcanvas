@@ -46,6 +46,7 @@ export default function Board({
   compare,
   diff,
   incoming, introduced, onIncoming,
+  filterMatched,
   onBranchContext,
   onCommitContext,
 }: {
@@ -73,6 +74,7 @@ export default function Board({
   diff: BranchDiff | null;
   incoming: Map<number,Incoming>;
   introduced: Set<string>;
+  filterMatched?: Set<string> | null;
   onIncoming: (local:Branch,remote:RemoteBranch)=>void;
   onBranchContext?: (e: React.MouseEvent, branchIndex: number) => void;
   onCommitContext?: (e: React.MouseEvent, branchIndex: number, commit: Commit) => void;
@@ -269,9 +271,15 @@ export default function Board({
   function fit(all = true) {
     const e = el.current!;
     if (!e?.clientWidth) return;
-    const next=fitView(e.clientWidth,e.clientHeight-(pickedInfo ? 75 : 0),tree,all);
+    const next = all
+      ? fitView(e.clientWidth, e.clientHeight - (pickedInfo ? 75 : 0), tree, true)
+      : {
+          z: 1,
+          x: Math.round(Math.max(24, (e.clientWidth - tree.width) / 2)),
+          y: 66,
+        };
     view(next);
-    if(all) announce("已适应全部可见分支 · "+order.length+" 列");
+    if (all) announce("已适应全部可见分支 · " + order.length + " 列");
   }
   // Keep the same point in view on resize without resetting manual zoom or pan.
   useLayoutEffect(() => {
@@ -682,8 +690,9 @@ export default function Board({
       <div
         className="world"
         style={{
-          transform:
-            "translate(" + v.x + "px," + v.y + "px) scale(" + v.z + ")",
+          left: Math.round(v.x),
+          top: Math.round(v.y),
+          transform: Math.abs(v.z - 1) < 0.005 ? "none" : `scale(${v.z})`,
         }}
       >
         {baseTip && (
@@ -835,6 +844,11 @@ export default function Board({
                 "commit " +
                 (introduced.has(c.oid) ? "introduced " : "") +
                 (pickedIds.has(id) ? "picked " : "") +
+                (filterMatched
+                  ? filterMatched.has(c.oid)
+                    ? "filterMatch "
+                    : "filterDim "
+                  : "") +
                 (isAligned ? "alignedCommit " : "") +
                 (isExtra ? "extraCommit " : "") +
                 (isMissing ? "missingCommit " : "") +
@@ -870,9 +884,12 @@ export default function Board({
             >
               <b />
               <span>
-                {c.title}
+                <span className="commitTitle">{c.title}</span>
                 <code>
                   {c.oid.slice(0, 7)}
+                  <i className="commitAuthor" title={c.author}>
+                    {c.author}
+                  </i>
                   {isAligned && <i className="commitTag aligned">{isPatch ? "补丁等价" : "同一提交"}</i>}
                   {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
                   {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
@@ -1049,16 +1066,6 @@ export default function Board({
             </button>
           </div>
         </details>
-      </div>
-      <div className="legendBar" onPointerDown={(e) => e.stopPropagation()}>
-        <span className="legend">
-          <i className="dot ahead" />
-          历史领先
-        </span>
-        <span className="legend">
-          <i className="dot behind" />
-          历史落后
-        </span>
       </div>
       {(feedback || panMode) && <div className="viewHint" role="status">
         {panMode ? spaceHeld && !hand ? "临时平移 · 松开空格退出" : "平移模式 · Esc 或点击箭头恢复选择" : feedback}

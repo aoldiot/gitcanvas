@@ -257,6 +257,7 @@ fn main() {
             remote::commit_list,
             remote::commit_files,
             remote::commit_file_diff,
+            remote::filter_path_commits,
             undo::undo_state,
             undo::undo_commit,
             undo::redo_commit,

@@ -526,6 +526,44 @@ pub async fn commit_file_diff(
 }
 
 #[tauri::command]
+pub async fn filter_path_commits(
+    path: String,
+    oids: Vec<String>,
+    file_path: String,
+) -> Result<Vec<String>, String> {
+    let trimmed = file_path.trim().to_owned();
+    if trimmed.is_empty() || oids.is_empty() {
+        return Ok(Vec::new());
+    }
+    run_blocking(move || {
+        let mut matched = std::collections::HashSet::new();
+        for oid in oids {
+            if check_rev(&oid).is_err() {
+                continue;
+            }
+            if let Ok(out) = git(
+                &path,
+                &[
+                    "log",
+                    "--no-show-signature",
+                    "-60",
+                    "--format=%H",
+                    &oid,
+                    "--",
+                    &trimmed,
+                ],
+            ) {
+                for line in out.lines().filter(|l| !l.is_empty()) {
+                    matched.insert(line.to_owned());
+                }
+            }
+        }
+        Ok(matched.into_iter().collect())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn remote_info(path: String) -> Result<RemoteInfo, String> {
     run_blocking(move || inspect_remotes(&path)).await
 }

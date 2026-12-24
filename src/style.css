@@ -10,10 +10,11 @@
   --card: white;
   --border: #d6d7df;
   --shade: #12142510;
-  --accent: #6652cd;
+  --accent: var(--user-accent, #6652cd);
+  --font-size: 13px;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #141519;
     --panel: #1c1d22;
     --line: #303138;
@@ -24,21 +25,40 @@
     --card: #24252c;
     --border: #43454f;
     --shade: #05061244;
-    --accent: #ad9aff;
+    --accent: var(--user-accent, #ad9aff);
   }
+}
+:root[data-theme="dark"] {
+  --bg: #141519;
+  --panel: #1c1d22;
+  --line: #303138;
+  --muted: #a2a4b1;
+  --text: #f0eff6;
+  --soft: #2e3038;
+  --dot: #33343d;
+  --card: #24252c;
+  --border: #43454f;
+  --shade: #05061244;
+  --accent: var(--user-accent, #ad9aff);
 }
 * {
   box-sizing: border-box;
 }
 body,
 button,
-input {
+input,
+select,
+textarea {
   font:
-    13px -apple-system,
+    var(--font-size, 13px) -apple-system,
     BlinkMacSystemFont,
+    "SF Pro Text",
     "PingFang SC",
     sans-serif;
   color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 body {
   background: var(--panel);
@@ -553,8 +573,8 @@ p {
 }
 .commit {
   position: absolute;
-  height: 48px;
-  width: 151px;
+  height: 50px;
+  width: 178px;
   gap: 4px;
   justify-content: flex-start;
   padding: 0;
@@ -2319,24 +2339,6 @@ button:disabled {
   flex-direction: column;
   background: var(--bg);
 }
-.legendBar {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--card) 92%, transparent);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 4px 14px var(--shade);
-  font-size: 12px;
-  color: var(--muted);
-  cursor: default;
-}
 .projAvatar {
   width: 20px;
   height: 20px;
@@ -2350,6 +2352,166 @@ button:disabled {
   line-height: 1;
   text-align: center !important;
   overflow: visible !important;
+}
+.canvasPane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.canvasPane[hidden] {
+  display: none;
+}
+.canvasPane .board {
+  flex: 1;
+  min-height: 0;
+}
+.commitTitle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 !important;
+}
+.commitAuthor {
+  font-style: normal;
+  color: var(--muted);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 68px;
+  flex: 0 1 auto;
+}
+.commit.filterDim {
+  opacity: 0.2 !important;
+}
+.commit.filterMatch span {
+  outline: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+}
+.gitFilterBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex: none;
+  flex-wrap: wrap;
+}
+.filterSearchBox,
+.filterPathBox,
+.filterSelect {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+}
+.filterSearchBox {
+  flex: 1;
+  min-width: 180px;
+  max-width: 320px;
+}
+.filterPathBox {
+  width: 155px;
+}
+.filterSearchBox input,
+.filterPathBox input {
+  font-size: 12px;
+  color: var(--text);
+}
+.filterSelect select {
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+.filterMiniBtn {
+  padding: 2px;
+  color: var(--muted);
+}
+.filterToggle {
+  padding: 2px 5px;
+  font-size: 11px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  color: var(--muted);
+  border-radius: 4px;
+}
+.filterToggle.on {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-weight: 700;
+}
+.filterClear {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.settingsDialog {
+  width: min(92vw, 480px);
+  max-width: none;
+  padding: 20px;
+}
+.settingsBody {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 18px 0 6px;
+}
+.settingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.settingRow strong {
+  font-size: 13px;
+}
+.settingRow p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+}
+.themeChoices {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.themeChoices button {
+  padding: 5px 10px;
+  font-size: 12px;
+  gap: 5px;
+  color: var(--muted);
+}
+.themeChoices button.chosen {
+  background: var(--soft);
+  color: var(--text);
+}
+.accentSwatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  padding: 0;
+  border: 2px solid transparent;
+}
+.swatch.chosen {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 .conflictTop {
   border-bottom: 1px solid var(--line);
