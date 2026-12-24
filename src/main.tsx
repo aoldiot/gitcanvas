@@ -773,19 +773,6 @@ function App() {
       y: e.clientY,
       items: [
         {
-          label:"拉取到当前分支",icon:<ArrowDownToLine size={14}/>,disabled:busy||!current,
-          onClick:()=>void quickPull(rb),
-        },
-        {
-          label:mergeLabel(rb.full, current?.name ?? "当前分支"),icon:<GitMerge size={14}/>,disabled:busy||!current,
-          onClick:()=>void quickPull({remote:rb.remote,name:rb.name,cached:rb.oid}),
-        },
-        {
-          label:"与当前分支比较",icon:<GitCompareArrows size={14}/>,disabled:busy||!current,
-          onClick:()=>current&&setComparison({local:current,remote:rb}),
-        },
-        {divider:true},
-        {
           label: "检出为本地分支",
           icon: <GitBranchPlus size={14} />,
           disabled: busy,
@@ -801,6 +788,25 @@ function App() {
           label: "复制分支名称",
           icon: <Copy size={14}/>,
           onClick: () => navigator.clipboard.writeText(rb.full).then(()=>say("已复制 "+rb.full)).catch(()=>say("无法访问剪贴板")),
+        },
+        { divider: true },
+        {
+          label: `拉取最新并合入 ${current?.name ?? "当前分支"}`,
+          icon: <ArrowDownToLine size={14} />,
+          disabled: busy || !current,
+          onClick: () => void quickPull(rb),
+        },
+        {
+          label: mergeLabel(rb.full, current?.name ?? "当前分支"),
+          icon: <GitMerge size={14} />,
+          disabled: busy || !current,
+          onClick: () => void quickPull({ remote: rb.remote, name: rb.name, cached: rb.oid }),
+        },
+        {
+          label: "与当前分支比较",
+          icon: <GitCompareArrows size={14} />,
+          disabled: busy || !current,
+          onClick: () => current && setComparison({ local: current, remote: rb }),
         },
         { divider: true },
         {
