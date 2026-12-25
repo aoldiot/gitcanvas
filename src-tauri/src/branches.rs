@@ -1,3 +1,4 @@
+pub mod history;
 use crate::{
     git,
     merge::{clean, verify, WRITES},
@@ -325,16 +326,8 @@ fn detect_applied_pairs(
     }
 
     // Prepare an isolated temporary object directory so `.git/objects` stays untouched.
-    let common = git(p, &["rev-parse", "--git-common-dir"])?;
-    let common_raw = common.trim_end_matches(['\r', '\n']);
-    let root = git(p, &["rev-parse", "--show-toplevel"])?;
-    let root_path = std::path::Path::new(root.trim_end_matches(['\r', '\n']));
-    let common_dir = if std::path::Path::new(common_raw).is_absolute() {
-        std::path::PathBuf::from(common_raw)
-    } else {
-        root_path.join(common_raw)
-    };
-    let real_objects = common_dir.join("objects");
+    let common = git(p, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let real_objects = std::path::Path::new(common.trim_end_matches(['\r', '\n'])).join("objects");
 
     let scratch = crate::conflict::scratch()?;
     let _guard = TempGuard(scratch.clone());

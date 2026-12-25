@@ -1,3 +1,4 @@
+import { useCommitHistory } from "../../hooks/useCommitHistory";
 import type { Incoming } from "../git/RemoteCompare";
 import type { RemoteBranch } from "../git/Remote";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
@@ -299,10 +300,31 @@ export default function Board({
       });
   }, [repo, visible, ghostCandidates, appliedTick]);
 
-  const ghostNodes = useMemo(
-    () => ghostCandidates.filter((g) => appliedPairs.has(g.key)),
-    [ghostCandidates, appliedPairs],
-  );
+  const history = useCommitHistory(repo, visible, ghostCandidates, logs);
+  const ghostNodes = useMemo(() => ghostCandidates.flatMap(g => {
+    const hit = history.get(g.key);
+    const current = appliedPairs.has(g.key) || hit?.current;
+    if (!current && !hit) return [];
+    const commits = current && !hit?.full ? [] : hit?.commits ?? [];
+    const label = current ? "已含改动" : hit?.full ? "历史已含" : "部分包含";
+    const target = commits[0];
+    const detail = commits.map(id => id.slice(0, 7)).reverse().join(" + ");
+    const hint = target ? detail + "（点击定位" + (commits.length > 1 ? "最后一次贡献" : "目标提交") + "）" : "点击查看原提交";
+    return [{ ...g, label, target, hint, count: commits.length }];
+  }), [ghostCandidates, appliedPairs, history]);
+  function locateRelation(g: (typeof ghostNodes)[number]) {
+    const lane = g.target ? g.lane : g.srcLane;
+    const oid = g.target ?? g.commit.oid;
+    const idx = logs[lane]?.findIndex(c => c.oid === oid) ?? -1;
+    if (idx < 0) return;
+    select(lane, idx, false);
+    const node = [...tree.nodes.values()].find(n => n.lane === lane && n.commit.oid === oid);
+    const e = el.current;
+    if (node && e) view({
+      x: e.clientWidth / 2 - (order.indexOf(lane) + 0.5) * pitch * v.z,
+      y: e.clientHeight * 0.4 - node.y * v.z, z: v.z,
+    });
+  }
   const effectiveHeaders = useMemo(() => {
     const map = new Map(tree.headers);
     for (const g of ghostNodes) {
@@ -1083,7 +1105,7 @@ export default function Board({
               } as React.CSSProperties
             }
             title={
-              `${g.commit.title} · ${g.commit.author} · 此提交不在 ${rows[g.lane]?.name} 历史中，但代码改动已通过其他提交包含在 ${rows[g.lane]?.name} 中（点击查看原提交）`
+              `${g.commit.title} · ${g.commit.author} · ${rows[g.srcLane]?.name} ${g.commit.oid.slice(0,7)} → ${rows[g.lane]?.name} · ${g.label} · ${g.hint}`
             }
             onPointerDown={(e) => {
               if (panMode || e.button !== 0) return;
@@ -1091,8 +1113,7 @@ export default function Board({
             }}
             onClick={() => {
               if (panMode) return;
-              const idx = logs[g.srcLane]?.findIndex((item) => item.oid === g.commit.oid) ?? -1;
-              if (idx >= 0) select(g.srcLane, idx, false);
+              locateRelation(g);
             }}
           >
             <b />
@@ -1101,10 +1122,10 @@ export default function Board({
               <code>
                 <span className="authorTag">{g.commit.author}</span>
                 <span className="commitHash">{g.commit.oid.slice(0, 7)}</span>
-                <i className="commitTag applied">已含改动</i>
+                <i className={"commitTag " + (g.label === "部分包含" ? "missing" : "applied")}>{g.label}</i>
               </code>
               <time className="commitTime">
-                {new Date(g.commit.time * 1000).toLocaleString("sv-SE").slice(0, 16)}
+                {g.target ? `→ ${g.target.slice(0,7)}${g.count > 1 ? " · 共 " + g.count + " 次提交" : ""}` : new Date(g.commit.time * 1000).toLocaleString("sv-SE").slice(0, 16)}
               </time>
             </span>
           </button>

@@ -298,6 +298,7 @@ fn main() {
             branches::compare_tips,
             branches::branch_diff,
             branches::check_commits_applied,
+            branches::history::commit_history,
             merge::preview_merge,
             merge::apply_merge,
             merge::repo_in_progress,
