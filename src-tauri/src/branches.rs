@@ -1,4 +1,5 @@
 pub mod history;
+pub mod content;
 use crate::{
     git,
     merge::{clean, verify, WRITES},
@@ -61,12 +62,17 @@ fn ahead_behind(p: &str, base_ref: &str, target_ref: &str) -> Result<(usize, usi
 }
 
 pub(crate) fn compare_ids(p: &str, base: &str, target: &str) -> Result<(usize, usize), String> {
+    validate_tips(base, target)?;
+    ahead_behind(p, base, target)
+}
+
+fn validate_tips(base: &str, target: &str) -> Result<(), String> {
     for oid in [base, target] {
         if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("提交 ID 无效".into());
         }
     }
-    ahead_behind(p, base, target)
+    Ok(())
 }
 
 pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff, String> {
@@ -489,8 +495,16 @@ pub async fn compare_tips(
     path: String,
     base: String,
     target: String,
-) -> Result<(usize, usize), String> {
-    run_blocking(move || compare_ids(&path, &base, &target)).await
+) -> Result<(usize, usize, Option<[usize; 3]>), String> {
+    run_blocking(move || {
+        let (ahead, behind) = compare_ids(&path, &base, &target)?;
+        let stats = content::changes(&path, &base, &target, false).ok().map(|files| [
+            files.len(),
+            files.iter().filter_map(|f| f.added).sum(),
+            files.iter().filter_map(|f| f.removed).sum(),
+        ]);
+        Ok((ahead, behind, stats))
+    }).await
 }
 
 #[tauri::command]

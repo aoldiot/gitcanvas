@@ -221,6 +221,27 @@ fn stage_exact_files_and_commit() {
     assert!(inspect(&r.0).unwrap().files.contains("?? a0 空格"));
 }
 #[test]
+fn file_changes_ignore_whitespace_and_track_renames() {
+    use crate::branches::content::changes;
+    let r = Repo::new();
+    let start = r.run(&["rev-parse", "HEAD"]);
+    r.commit("base", "n e w");
+    let spaced = r.run(&["rev-parse", "HEAD"]);
+    let files = changes(&r.0, &start, &spaced, false).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!((files[0].added, files[0].removed), (Some(1), Some(1)));
+    assert!(changes(&r.0, &start, &spaced, true).unwrap().is_empty());
+    r.run(&["mv", "base", "新 文件"]);
+    r.run(&["commit", "-qm", "rename"]);
+    let renamed = r.run(&["rev-parse", "HEAD"]);
+    let files = changes(&r.0, &spaced, &renamed, false).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!((files[0].added, files[0].removed), (Some(0), Some(0)));
+    assert!(changes(&r.0, &renamed, &renamed, false).unwrap().is_empty());
+    assert!(changes(&r.0, "--all", &renamed, false).is_err());
+}
+
+#[test]
 fn branch_compare_and_diff() {
     use crate::branches::{compare_ids, diff_pair};
     let r = Repo::new();

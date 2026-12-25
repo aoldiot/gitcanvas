@@ -1,0 +1,102 @@
+.netTabs {
+  margin-top: 12px;
+}
+.netTabs button {
+  flex: 1;
+  justify-content: center;
+}
+.netFilters {
+  padding: 12px 16px;
+  font-size: 12px;
+}
+.netFilters input[type="search"] {
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: inherit;
+}
+.netFilters div,
+.netFilters label,
+.netTitle,
+.netRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.netFilters div {
+  margin-top: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.netFilters label {
+  padding: 0;
+  background: transparent;
+  height: 22px;
+  border: 0;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--muted);
+}
+.netFilters input[type="checkbox"] {
+  margin: 0;
+  width: auto;
+  accent-color: var(--accent);
+}
+.netRow {
+  width: 100%;
+  gap: 9px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  text-align: left;
+  font-size: 12px;
+}
+.netRow svg {
+  color: var(--accent);
+}
+.netRow:hover {
+  background: var(--soft);
+}
+.netRow > span:first-of-type,
+.netTitle > span {
+  flex: 1;
+  min-width: 0;
+}
+.netRow small,
+.netRow b,
+.netTitle > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.netRow small {
+  padding: 0;
+  background: transparent;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.changeCounts {
+  display: inline-flex;
+  gap: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.changeCounts b:first-child {
+  color: light-dark(#15803d, #7bf0b8);
+}
+.changeCounts b:last-child {
+  color: light-dark(#bf3644, #ff9ba6);
+}
+.netTitle {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.netTitle button {
+  padding: 6px 9px;
+  background: var(--soft);
+  font-size: 12px;
+}

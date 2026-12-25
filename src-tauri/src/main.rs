@@ -300,6 +300,8 @@ fn main() {
             patch_ids,
             branches::compare_tips,
             branches::branch_diff,
+            branches::content::branch_files,
+            branches::content::branch_patch,
             branches::check_commits_applied,
             branches::history::commit_history,
             merge::preview_merge,

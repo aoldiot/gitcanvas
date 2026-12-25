@@ -5,12 +5,14 @@ const height = 21;
 export function WorkDiff({
   text,
   staged,
+  labels,
   split,
   pending,
 }: {
   pending: boolean;
   text: string;
   staged: boolean;
+  labels?: [string, string];
   split: boolean;
 }) {
   const [ratio, setRatio] = useState(50);
@@ -36,8 +38,8 @@ export function WorkDiff({
     <>
       {split && (
         <div className="workDiffHead" style={{ gridTemplateColumns: columns }}>
-          <span>{staged ? "HEAD" : "暂存区"}</span>
-          <span>{staged ? "暂存区" : "工作区"}</span>
+          <span>{labels?.[0] ?? (staged ? "HEAD" : "暂存区")}</span>
+          <span>{labels?.[1] ?? (staged ? "暂存区" : "工作区")}</span>
           <input
             type="range"
             aria-label="调整并排栏宽"

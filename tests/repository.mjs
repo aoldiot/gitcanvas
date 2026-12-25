@@ -14,7 +14,7 @@ for (const count of [10, 100, 500]) {
     peak = Math.max(peak, ++active);
     await new Promise((resolve) => setImmediate(resolve));
     active--;
-    return [1, 2];
+    return [1, 2, [19, 31, 29]];
   };
   const reads = repositoryReads(read, read);
   const frames = [];
@@ -31,6 +31,8 @@ for (const count of [10, 100, 500]) {
   assert.deepEqual(Object.keys(frames[0]), ["b0", "b" + (count - 1)]);
   assert.equal(Object.keys(frames.at(-1)).length, count);
   assert.equal(frames.at(-1).b0.ahead, 0);
+  assert.deepEqual(frames.at(-1).b0.stats, [0, 0, 0]);
+  assert.deepEqual(frames.at(-1).b1.stats, [19, 31, 29]);
   assert.equal(calls.length, Math.min(count, 25) - 1);
   await compare();
   assert.equal(calls.length, Math.min(count, 25) - 1);

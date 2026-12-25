@@ -1,3 +1,4 @@
+import { minimapAxis } from "../../lib/minimap";
 import { useCommitHistory } from "../../hooks/useCommitHistory";
 import type { Incoming } from "../git/RemoteCompare";
 import type { RemoteBranch } from "../git/Remote";
@@ -47,6 +48,7 @@ export default function Board({
   base,
   setBase,
   compare,
+  showHistory,
   diff,
   incoming, introduced, onIncoming,
   alignMode,
@@ -77,6 +79,7 @@ export default function Board({
   base: string;
   setBase: (name: string) => void;
   compare: Record<string, BranchStatus>;
+  showHistory: boolean;
   diff: BranchDiff | null;
   incoming: Map<number,Incoming>;
   introduced: Set<string>;
@@ -979,6 +982,16 @@ export default function Board({
                   </span>
                 ) : !st ? (
                   <span className="badge synced">计算中…</span>
+                ) : !showHistory ? (
+                  !st.stats ? <span className="badge">对比失败</span> :
+                  st.stats[0] === 0 ? (
+                    <span className="badge ahead" title={`与 ${base} 文件内容相同`}>内容相同</span>
+                  ) : (
+                    <span className="badge" title={`相对 ${base} · ${st.stats[0]} 个文件差异 · +${st.stats[1]} −${st.stats[2]}`}>
+                      {st.stats[0]} {pending ? "文件" : "个文件差异"}
+                      <span className="changeCounts"><b>+{st.stats[1]}</b><b>−{st.stats[2]}</b></span>
+                    </span>
+                  )
                 ) : st.ahead === 0 && st.behind === 0 ? (
                   <span className="badge synced" title={"与 "+base+" 指向同一提交"}>HEAD 相同</span>
                 ) : (
@@ -1251,25 +1264,16 @@ export default function Board({
           const maxX = Math.max(tree.width + 40, 260);
           const minY = Math.min(0, ...(headerVals.length ? headerVals : [0])) - 20;
           const maxY = Math.max(tree.height + 60, 320);
-          const worldW = Math.max(1, maxX - minX);
-          const worldH = Math.max(1, maxY - minY);
-          const scale = Math.min((MW - 16) / worldW, (MH - 16) / worldH);
-          const offX = (MW - worldW * scale) / 2 - minX * scale;
-          const offY = (MH - worldH * scale) / 2 - minY * scale;
-          const toX = (wx: number) => wx * scale + offX;
-          const toY = (wy: number) => wy * scale + offY;
-          const rawVpW = (boardSize.w / v.z) * scale;
-          const rawVpH = (boardSize.h / v.z) * scale;
-          const vpW = Math.min(MW - 4, Math.max(34, rawVpW));
-          const vpH = Math.min(MH - 4, Math.max(24, rawVpH));
-          const vpX = toX(-v.x / v.z) - (vpW - rawVpW) / 2;
-          const vpY = toY(-v.y / v.z) - (vpH - rawVpH) / 2;
+          const horizontal = minimapAxis(minX, maxX, MW, boardSize.w, v.x, v.z);
+          const vertical = minimapAxis(minY, maxY, MH, boardSize.h, v.y, v.z);
+          const toX = horizontal.project;
+          const toY = vertical.project;
           const panFromEvent = (e: React.PointerEvent<SVGSVGElement>) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const mx = e.clientX - rect.left;
             const my = e.clientY - rect.top;
-            const wx = (mx - offX) / scale;
-            const wy = (my - offY) / scale;
+            const wx = horizontal.unproject(mx);
+            const wy = vertical.unproject(my);
             view((o) => ({
               ...o,
               x: Math.round(boardSize.w / 2 - wx * o.z),
@@ -1334,8 +1338,8 @@ export default function Board({
                       <rect
                         x={toX(col * pitch)}
                         y={toY(hy)}
-                        width={Math.max(8, 174 * scale)}
-                        height={Math.max(3, 44 * scale)}
+                        width={Math.max(8, 174 * horizontal.scale)}
+                        height={Math.max(3, 44 * vertical.scale)}
                         rx={1.5}
                         fill={colors[lane % 5]}
                         fillOpacity={0.85}
@@ -1354,11 +1358,11 @@ export default function Board({
                 ))}
                 <rect
                   className="minimapViewport"
-                  x={Math.max(1, Math.min(MW - vpW - 1, vpX))}
-                  y={Math.max(1, Math.min(MH - vpH - 1, vpY))}
-                  width={Math.min(MW - 2, vpW)}
-                  height={Math.min(MH - 2, vpH)}
-                  rx={3}
+                  x={horizontal.start}
+                  y={vertical.start}
+                  width={horizontal.length}
+                  height={vertical.length}
+                  rx={Math.min(3, horizontal.length / 4, vertical.length / 4)}
                 />
               </svg>
             </div>

@@ -1,3 +1,4 @@
+import { BranchFiles } from "./components/canvas/BranchFiles";
 import { useUpdates } from "./components/repo/Updates";
 import { BatchPreview } from "./components/git/BatchPreview";
 import { useWorkStatus } from "./hooks/useWorkStatus";
@@ -14,7 +15,7 @@ import {
 } from "./components/git/PullDialog";
 import { each, repositoryReads, type HistoryQuery } from "./lib/repository";
 import { createRoot } from "react-dom/client";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "./lib/gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -144,7 +145,7 @@ const reads = repositoryReads(
     const trimmed = raw.trimEnd();
     return trimmed ? trimmed.split("\n").filter(Boolean).map(parse) : [];
   },
-  (path, base, target) => invoke<[number, number]>("compare_tips", { path, base, target }),
+  (path, base, target) => invoke<[number, number, BranchStatus["stats"]]>("compare_tips", { path, base, target }),
 );
 
 function App() {
@@ -217,6 +218,7 @@ function App() {
   const [base, setBase] = useState("");
   const [compare, setCompare] = useState<Record<string, BranchStatus>>({});
   const [compareError, setCompareError] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
   const [diffError, setDiffError] = useState("");
   const [outsideLog, setOutsideLog] = useState<Commit>();
   const [diff, setDiff] = useState<BranchDiff | null>(null);
@@ -300,6 +302,7 @@ function App() {
     [busyText, setBusyText] = useState("");
   const incoming = useTracking(repo, remoteInfo, rows, order);
   const current = rows.find(row=>row.head);
+  const compareBase = rows.find(row => row.name === base);
   const b = rows[selected],
     c = outsideLog ?? log[idx];
   async function load(
@@ -1185,22 +1188,18 @@ function App() {
   const [filterAuthors, setFilterAuthors] = useState<string[]>([]);
   const [dateFilter, setDateFilter] = useState<DateFilter>(emptyDateFilter);
   const [repoAuthors, setRepoAuthors] = useState<string[]>([]);
-  const toolbarRef = useRef<HTMLDivElement>(null);
   const toolbarPopRef = useRef<HTMLDivElement>(null);
-  const [toolbarW, setToolbarW] = useState(1200);
+  const [toolbarW, setToolbarW] = useState(0);
   const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
 
-  useEffect(() => {
-    const el = toolbarRef.current;
+  const toolbarRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
-    setToolbarW(el.clientWidth);
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width;
-      if (w) setToolbarW(Math.round(w));
+    const ro = new ResizeObserver(([entry]) => {
+      setToolbarW(entry.contentRect.width);
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [repo, mode]);
+  }, []);
 
   const toolbarCompact =
     mode === "canvas" ? toolbarW < 840 : toolbarW < 420;
@@ -2036,7 +2035,7 @@ function App() {
         <article className="canvasPane" hidden={mode !== "canvas"}>
           {repo && rows.length > 0 ? (
             <>
-              {filterBar}
+              {mode === "canvas" && filterBar}
               <Board
                 key={repo}
                 repo={repo}
@@ -2073,6 +2072,7 @@ function App() {
                 base={base}
                 setBase={chooseBase}
                 compare={compare}
+                showHistory={showHistory}
                 diff={diff}
                 incoming={incoming}
                 introduced={introduced}
@@ -2207,7 +2207,19 @@ function App() {
                     <span>{b.name}</span>
                     {b.name === base && <small className="badge base">基准</small>}
                   </strong>
-                  {b.name !== base ? (
+                  <div className="panelTabs netTabs">
+                    <button className={!showHistory ? "chosen" : ""} onClick={() => setShowHistory(false)}>
+                      <FileDiff size={14} />实际差异
+                    </button>
+                    <button className={showHistory ? "chosen" : ""} onClick={() => setShowHistory(true)}>
+                      <GitCommitHorizontal size={14} />提交历史
+                    </button>
+                  </div>
+                  {!showHistory ? (
+                    <p className="compareSub">
+                      {b.name === base ? "选择分支查看与基准的文件差异" : <>基准 {base} → {b.name}</>}
+                    </p>
+                  ) : b.name !== base ? (
                     <p className="compareSub">
                       提交历史 · 相对 <code>{base}</code>
                       {diff ? (
@@ -2236,7 +2248,7 @@ function App() {
                       当前为基准分支，以下展示其他分支相对 <code>{base}</code> 的独有提交数量（含等价补丁）：
                     </p>
                   )}
-                  {diff && b.name !== base && <div className="historyFacts">
+                  {showHistory && diff && b.name !== base && <div className="historyFacts">
                     <div>两端净差异 · {diff.files ? `${diff.files} 个文件` : "两个分支内容相同"}</div>
                     <div>补丁对比 · {diff.equivalent === null ? "计算失败" :
                       `领先中 ${diff.extra.filter(c=>diff.equivalent?.includes(c.oid)).length} 条、落后中 ${diff.missing.filter(c=>diff.equivalent?.includes(c.oid)).length} 条等价`}</div>
@@ -2318,7 +2330,9 @@ function App() {
                             style={{ color: colors[index % 5] }}
                           />
                           <span>{row.name}</span>
-                          {!st ? <small>待比较</small> : st.ahead === 0 && st.behind === 0 ? (
+                          {!st ? <small>待比较</small> : !showHistory ? (
+                            <small>{!st.stats ? "对比失败" : st.stats[0] ? `${st.stats[0]} 个文件差异` : "内容相同"}</small>
+                          ) : st.ahead === 0 && st.behind === 0 ? (
                             <small className="badge synced">同一提交</small>
                           ) : (
                             <span className="rowBadges">
@@ -2337,6 +2351,9 @@ function App() {
                         </button>
                       ))}
                   </div>
+                ) : !showHistory ? (
+                  compareBase && <BranchFiles key={JSON.stringify([repo,compareBase.oid,b.oid,b.name])}
+                    repo={repo} from={compareBase} to={b} />
                 ) : diff && (
                   <div className="diffLists">
                     <div className="diffGroup">

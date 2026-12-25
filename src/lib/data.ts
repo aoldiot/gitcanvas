@@ -6,7 +6,8 @@ export type Commit = {
   parents: string;
 };
 export type Branch = Commit & { name: string; head: boolean };
-export type BranchStatus = { name: string; ahead: number; behind: number };
+export type FileStats = [files: number, added: number, removed: number];
+export type BranchStatus = { name: string; ahead: number; behind: number; stats: FileStats | null };
 export type BranchDiff = {
   base: string;
   target: string;

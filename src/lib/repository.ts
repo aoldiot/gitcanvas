@@ -62,17 +62,19 @@ export type HistoryQuery = {
   limit?: number;
 };
 
+type Comparison = [number, number, BranchStatus["stats"]];
+
 export function repositoryReads(
   history: (path: string, oid: string, query?: HistoryQuery) => Promise<Commit[]>,
   compare: (
     path: string,
     base: string,
     target: string,
-  ) => Promise<[number, number]>,
+  ) => Promise<Comparison>,
 ) {
   const run = readRepository;
   const logs = cache<Commit[]>(128);
-  const counts = cache<[number, number]>(2048);
+  const counts = cache<Comparison>(2048);
   return {
     history: (path: string, oid: string, query?: HistoryQuery) => {
       const qKey = `${query?.since ?? ""}:${query?.until ?? ""}:${query?.limit ?? ""}`;
@@ -91,13 +93,13 @@ export function repositoryReads(
       const rest = rows.map((_, i) => i).filter((i) => !priority.has(i));
       const read = async (i: number) => {
         const { name, oid } = rows[i];
-        const [ahead, behind] =
+        const [ahead, behind, stats]: Comparison =
           oid === base
-            ? [0, 0]
+            ? [0, 0, [0, 0, 0]]
             : await counts([path, base, oid].join("\0"), () =>
                 run(() => compare(path, base, oid)),
               );
-        map[name] = { name, ahead, behind };
+        map[name] = { name, ahead, behind, stats };
       };
       for (const indices of [[...priority], rest]) {
         for (let i = 0; live() && i < indices.length; i += 32) {
