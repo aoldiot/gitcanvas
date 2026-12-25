@@ -113,15 +113,34 @@ export function WorkView({
     try {
       let cur = snapshot;
       for (const file of paths) {
+        let fp: string | undefined;
+        if (op === "discard") {
+          const item = workFiles(cur.files).find((it) => it.path === file && it.unstaged);
+          if (!item) continue;
+          const res = await invoke<{ text: string; fingerprint: string | null }>("file_diff", {
+            path: repo,
+            file,
+            staged: false,
+            untracked: item.untracked,
+          });
+          if (!res.fingerprint) {
+            throw Error(`无法核验文件 ${file} 的内容，已取消放弃操作。`);
+          }
+          fp = res.fingerprint;
+        }
         await invoke("edit_work", {
           path: repo,
           expected: cur,
           op,
           value: file,
+          fingerprint: fp,
         });
         cur = await invoke<WorkSnapshot>("work_status", { path: repo });
       }
       if (op === "stage" || op === "discard") setCheckedUnstaged(new Set());
+      if (op === "discard" && selectedPath && paths.includes(selectedPath)) {
+        setSelectedPath(null);
+      }
       if (op === "unstage") setCheckedStaged(new Set());
       await reloadStatus();
     } catch (e) {
