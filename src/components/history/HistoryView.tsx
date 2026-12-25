@@ -1,18 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Columns2,
   Copy,
   FileCode2,
   GitBranch,
   Loader2,
-  Rows3,
   Tag,
-  X,
 } from "lucide-react";
 import { ago, type Branch, type Commit } from "../../lib/data";
 import type { RemoteBranch } from "../git/Remote";
-import { WorkDiff } from "../work/WorkDiff";
+import { draft, listenDraft } from "../ide/drafts";
+import { HistoryEditor, type HistoryActions } from "./HistoryEditor";
 
 function formatSmartTime(unixSec: number) {
   const d = new Date(unixSec * 1000);
@@ -63,6 +61,7 @@ function parseFiles(raw: string): ChangedFile[] {
 
 export function HistoryView({
   repo,
+  actions,
   branchLabel,
   loading,
   log,
@@ -73,6 +72,7 @@ export function HistoryView({
   onSelect,
   onCopyOid,
 }: {
+  actions: HistoryActions;
   repo: string;
   branchLabel: string;
   loading?: boolean;
@@ -85,7 +85,7 @@ export function HistoryView({
   onCopyOid?: (oid: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const diffDialogRef = useRef<HTMLDialogElement>(null);
+
 
   const [detailH, setDetailH] = useState(() =>
     Number(localStorage.getItem("h:detailH") || 320),
@@ -166,16 +166,20 @@ export function HistoryView({
   const [selectedFile, setSelectedFile] = useState<string>("");
   const [diffText, setDiffText] = useState("");
   const [diffLoading, setDiffLoading] = useState(false);
-  const [diffMode, setDiffMode] = useState<"unified" | "split">("unified");
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState<"split" | "unified">("split");
-
+  const currentBranch = rows.find((row) => row.head)?.name ?? "";
+  const [, refreshDrafts] = useState(0);
   useEffect(() => {
-    const el = diffDialogRef.current;
-    if (!el) return;
-    if (modalOpen && !el.open) el.showModal();
-    else if (!modalOpen && el.open) el.close();
-  }, [modalOpen]);
+    const dirty = new Set<string>();
+    return listenDraft((root, branch, path, value) => {
+      if (root !== repo || currentBranch !== branch) return;
+      const changed = value.content !== value.savedContent;
+      if (changed && dirty.has(path)) return;
+      if (changed) dirty.add(path);
+      else dirty.delete(path);
+      refreshDrafts((n) => n + 1);
+    });
+  }, [repo, currentBranch]);
 
   useEffect(() => {
     if (!repo || !activeCommit) {
@@ -275,7 +279,11 @@ export function HistoryView({
                   key={commit.oid}
                   type="button"
                   className={"stRow " + (isCurrent ? "current" : "")}
-                  onClick={() => onSelect(index)}
+                  onClick={() => {
+                    if (!isCurrent && draft(repo, currentBranch, selectedFile) &&
+                        !window.confirm("切换提交？未保存的修改将保留为本次会话的草稿。")) return;
+                    onSelect(index);
+                  }}
                   title={`${commit.title}\n${commit.oid} · ${commit.author}`}
                 >
                   <span className="stColGraph" aria-hidden="true">
@@ -348,13 +356,15 @@ export function HistoryView({
                         onClick={() => setSelectedFile(f.path)}
                         onDoubleClick={() => {
                           setSelectedFile(f.path);
-                          setModalMode("split");
                           setModalOpen(true);
                         }}
                         title={f.path + " · 双击打开双栏/单栏对比"}
                       >
                         <code className={"st st-" + f.status}>{f.status}</code>
-                        <span className="workFileName">{f.name}</span>
+                        <span className="workFileName">
+                          {draft(repo, currentBranch, f.path) && <b title="未保存草稿">● </b>}
+                          {f.name}
+                        </span>
                         {f.dir && <small className="dirHint">{f.dir}</small>}
                       </button>
                     ))
@@ -435,40 +445,19 @@ export function HistoryView({
 
             <div className="stDetailRight">
               {selectedFile ? (
-                <>
-                  <div className="diffHeader">
-                    <FileCode2 size={14} />
-                    <code title={selectedFile}>{selectedFile}</code>
-                    {diffLoading && <Loader2 size={13} className="spin" />}
-                    <div className="diffModeSwitch">
-                      <button
-                        type="button"
-                        className={diffMode === "split" ? "chosen" : ""}
-                        onClick={() => setDiffMode("split")}
-                        title="双栏并排对比"
-                      >
-                        <Columns2 size={13} />
-                        双栏
-                      </button>
-                      <button
-                        type="button"
-                        className={diffMode === "unified" ? "chosen" : ""}
-                        onClick={() => setDiffMode("unified")}
-                        title="单栏统一对比"
-                      >
-                        <Rows3 size={13} />
-                        单栏
-                      </button>
-                    </div>
-                  </div>
-                  <WorkDiff
-                    key={activeCommit.oid + ":" + selectedFile}
-                    split={diffMode === "split"}
-                    staged={false}
-                    pending={diffLoading}
-                    text={diffText}
-                  />
-                </>
+                <HistoryEditor
+                  key={JSON.stringify([activeCommit.oid, selectedFile, branchLabel])}
+                  repo={repo}
+                  file={selectedFile}
+                  commit={activeCommit}
+                  browsing={branchLabel}
+                  local={rows.some((r) => r.name === branchLabel)}
+                  actions={actions}
+                  expanded={modalOpen}
+                  expand={setModalOpen}
+                  pending={diffLoading}
+                  text={diffText}
+                />
               ) : (
                 <div className="diffEmpty">
                   <FileCode2 size={24} />
@@ -480,61 +469,6 @@ export function HistoryView({
         </>
       )}
 
-      <dialog
-        ref={diffDialogRef}
-        className="stDiffDialog"
-        onCancel={(e) => {
-          e.preventDefault();
-          setModalOpen(false);
-        }}
-      >
-        {modalOpen && activeCommit && selectedFile && (
-          <>
-            <div className="diffHeader">
-              <FileCode2 size={15} />
-              <code title={selectedFile}>{selectedFile}</code>
-              <small className="badge base">{activeCommit.oid.slice(0, 8)}</small>
-              {diffLoading && <Loader2 size={14} className="spin" />}
-              <div className="diffModeSwitch">
-                <button
-                  type="button"
-                  className={modalMode === "split" ? "chosen" : ""}
-                  onClick={() => setModalMode("split")}
-                  title="双栏并排对比"
-                >
-                  <Columns2 size={13} />
-                  双栏对比
-                </button>
-                <button
-                  type="button"
-                  className={modalMode === "unified" ? "chosen" : ""}
-                  onClick={() => setModalMode("unified")}
-                  title="单栏统一对比"
-                >
-                  <Rows3 size={13} />
-                  单栏对比
-                </button>
-              </div>
-              <button
-                type="button"
-                title="关闭 (Esc)"
-                onClick={() => setModalOpen(false)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-            <div className="stDiffDialogBody">
-              <WorkDiff
-                key={"modal:" + activeCommit.oid + ":" + selectedFile}
-                split={modalMode === "split"}
-                staged={false}
-                pending={diffLoading}
-                text={diffText}
-              />
-            </div>
-          </>
-        )}
-      </dialog>
     </div>
   );
 }

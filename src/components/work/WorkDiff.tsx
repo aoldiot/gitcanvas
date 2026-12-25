@@ -8,7 +8,9 @@ export function WorkDiff({
   labels,
   split,
   pending,
+  onEdit,
 }: {
+  onEdit?:(line:number)=>void;
   pending: boolean;
   text: string;
   staged: boolean;
@@ -99,6 +101,7 @@ export function WorkDiff({
                     : row.text;
                 return (
                   <div
+                    onDoubleClick={()=>onEdit?.(row.rightNo ?? row.leftNo ?? 1)}
                     key={start + i}
                     className={
                       "workCode " +

@@ -19,6 +19,8 @@ export type BlameLine = {
 type Props = {
   path: string;
   value: string;
+  initialLine?: number;
+  onStats?: (value: string) => void;
   originalValue?: string;
   diffMode?: boolean;
   diffSideBySide?: boolean;
@@ -72,6 +74,8 @@ function blameHue(oid: string): number {
 export function MonacoEditor({
   path,
   value,
+  initialLine,
+  onStats,
   originalValue = "",
   diffMode = false,
   diffSideBySide = true,
@@ -167,6 +171,22 @@ export function MonacoEditor({
       diffRef.current = diffEditor;
 
       const modEditor = diffEditor.getModifiedEditor();
+      if (onStats) {
+        disposables.push(diffEditor.onDidUpdateDiff(() => {
+          let added = 0, removed = 0;
+          for (const h of diffEditor.getLineChanges() ?? []) {
+            if (h.modifiedEndLineNumber) added += h.modifiedEndLineNumber - h.modifiedStartLineNumber + 1;
+            if (h.originalEndLineNumber) removed += h.originalEndLineNumber - h.originalStartLineNumber + 1;
+          }
+          onStats(`+${added} −${removed}`);
+        }));
+      }
+      if (initialLine) {
+        const lineNumber = Math.min(initialLine, modModel.getLineCount());
+        modEditor.setPosition({ lineNumber, column: 1 });
+        modEditor.revealLineInCenter(lineNumber);
+        modEditor.focus();
+      }
       modEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
         onSaveRef.current();
       });

@@ -1,0 +1,137 @@
+dialog.historyEditor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  width: 96vw;
+  max-width: 96vw;
+  height: 92vh;
+  max-height: 92vh;
+}
+dialog.historyEditor:not([open]) {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+.historyEditor .diffHeader,
+.heTools,
+.heRow,
+.heChoice > div,
+.heNotice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.historyEditor .diffHeader {
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.historyEditor .diffHeader code {
+  min-width: 35px;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.historyEditor .diffHeader button,
+.heTools button,
+.hePanel button,
+.heChoice button {
+  padding: 5px 8px;
+}
+.heTools,
+.heNotice,
+.hePanel,
+.heChoice {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+}
+.heTools strong,
+.hePanel strong {
+  max-width: 40%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.heTools small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.heTools span,
+.heTools button[aria-pressed="true"],
+.heNotice {
+  color: var(--accent);
+}
+.heNotice {
+  max-height: 80px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.heBody {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.hePanel,
+.heChoice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+.hePanel {
+  max-height: 58%;
+  flex: none;
+}
+.hePanel section {
+  display: block;
+  overflow: auto;
+  min-height: 26px;
+}
+.hePanel label {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+.heRow {
+  justify-content: space-between;
+}
+.heRow input,
+.heChoice input {
+  flex: 1;
+  min-width: 95px;
+}
+.heRow input,
+.heChoice input,
+.heRow select,
+.heTools select {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 6px;
+  font: inherit;
+  padding: 5px 8px;
+}
+.historyEditor button.hePrimary {
+  background: var(--accent);
+  color: white;
+}
+.historyEditor button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

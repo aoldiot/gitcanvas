@@ -1,3 +1,4 @@
+import { draft, listenDraft, publish, saveDraft } from "./drafts";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   ChevronRight,
@@ -72,6 +73,8 @@ type OpenTab = {
 
 type Props = {
   repo: string;
+  branch: string;
+  request?: { file: string };
   workSnap?: WorkSnapshot;
   onSaved: () => void;
   notify: (msg: string) => void;
@@ -99,7 +102,7 @@ function formatBytes(n: number) {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
-export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
+export function IdeView({ repo, branch, request, workSnap, onSaved, notify }: Props) {
   const [treeW, setTreeW] = useState<number>(() => {
     const raw = Number(localStorage.getItem(STORAGE_TREE_W));
     return Number.isFinite(raw) && raw >= 180 ? clamp(raw, 180, 480) : 250;
@@ -310,6 +313,7 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
                   ...t,
                   content: resp.content,
                   savedContent: resp.content,
+                  ...draft(repo,branch,relPath),
                   binary: resp.binary,
                   tooLarge: resp.tooLarge,
                   size: resp.size,
@@ -328,7 +332,24 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
         );
       }
     },
-    [repo, tabs],
+    [repo, tabs, branch],
+  );
+  const opened = useRef<typeof request>(undefined);
+  useEffect(() => {
+    if (request && request !== opened.current) {
+      opened.current = request;
+      void openFile(request.file);
+    }
+  }, [request, openFile]);
+  useEffect(
+    () =>
+      listenDraft((root, b, file, d) => {
+        if (repo === root && branch === b)
+          setTabs((prev) =>
+            prev.map((t) => (t.path === file ? { ...t, ...d } : t)),
+          );
+      }),
+    [repo, branch],
   );
 
   const activeTab = useMemo(
@@ -423,16 +444,7 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
       if (tab.content === tab.savedContent) return;
       setSaving(true);
       try {
-        await invoke("write_repo_file", {
-          path: repo,
-          relPath: tab.path,
-          content: tab.content,
-        });
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.path === tab.path ? { ...t, savedContent: tab.content } : t,
-          ),
-        );
+        await saveDraft(repo, branch, tab.path, tab);
         notify(`已保存 ${tab.path}`);
         onSaved();
         if (showBlame) {
@@ -444,7 +456,7 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
         setSaving(false);
       }
     },
-    [tabs, repo, notify, onSaved, showBlame, loadBlame],
+    [tabs, repo, branch, notify, onSaved, showBlame, loadBlame],
   );
 
   const closeTabsByFilter = useCallback(
@@ -459,6 +471,11 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
         );
         if (!ok) return;
       }
+      for (const t of dirtyList)
+        publish(repo, branch, t.path, {
+          content: t.savedContent,
+          savedContent: t.savedContent,
+        });
       const closeSet = new Set(toClose.map((t) => t.path));
       setTabs((prev) => {
         const next = prev.filter((t) => !closeSet.has(t.path));
@@ -480,7 +497,7 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
         return next;
       });
     },
-    [tabs, splitPath, compareFilePath],
+    [tabs, splitPath, compareFilePath, repo, branch],
   );
 
   const closeTab = useCallback(
@@ -1252,12 +1269,10 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
                     blameLines={blameCache[activeTab.path] ?? []}
                     blameLoading={!!blameLoading[activeTab.path]}
                     onChange={(val) => {
-                      const p = activeTab.path;
-                      setTabs((prev) =>
-                        prev.map((t) =>
-                          t.path === p ? { ...t, content: val } : t,
-                        ),
-                      );
+                      publish(repo, branch, activeTab.path, {
+                        content: val,
+                        savedContent: activeTab.savedContent,
+                      });
                     }}
                     onSave={() => void handleSave(activeTab.path)}
                     onCursorChange={setCursor}
@@ -1315,12 +1330,10 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
                           blameLines={blameCache[splitTab.path] ?? []}
                           blameLoading={!!blameLoading[splitTab.path]}
                           onChange={(val) => {
-                            const p = splitTab.path;
-                            setTabs((prev) =>
-                              prev.map((t) =>
-                                t.path === p ? { ...t, content: val } : t,
-                              ),
-                            );
+                            publish(repo, branch, splitTab.path, {
+                              content: val,
+                              savedContent: splitTab.savedContent,
+                            });
                           }}
                           onSave={() => void handleSave(splitTab.path)}
                         />
@@ -1347,8 +1360,8 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
             <Code2 size={36} className="ideEmptyIcon" />
             <h4>代码编辑</h4>
             <p>
-              从左侧资源管理器点击文件即可编辑，支持多标签页、Git 追溯、分屏编辑、HEAD
-              差异对比及 ⌘S 快速保存。
+              从左侧资源管理器点击文件即可编辑，支持多标签页、Git
+              追溯、分屏编辑、HEAD 差异对比及 ⌘S 快速保存。
             </p>
           </div>
         )}

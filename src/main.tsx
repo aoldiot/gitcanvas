@@ -247,6 +247,7 @@ function App() {
       return saved === null ? window.innerWidth > 1100 : saved === "open";
     }),
     [mode, M] = useState<"canvas" | "history" | "work" | "ide">("canvas"),
+    [ideRequest,setIdeRequest]=useState<{repo:string;branch:string;file:string}>(),
     [ideMounted, setIdeMounted] = useState(false),
     [query, Q] = useState("");
   function toggleRight(open: boolean) {
@@ -2124,6 +2125,29 @@ function App() {
           <article className="history">
             {filterBar}
             <HistoryView
+              key={repo}
+              actions={{
+                openIde: (branch, file) => {
+                  setIdeRequest({ repo, branch, file });
+                  setIdeMounted(true);
+                  M("ide");
+                },
+                saved: () => void reloadWork(),
+                switched: (branch, start) => {
+                  if (activeRepo.current !== repo) return;
+                  list((prev) => {
+                    const next = prev.map((r) => ({ ...r, head: r.name === branch }));
+                    if (start) next.push({ ...start, name: branch, head: true });
+                    return next;
+                  });
+                  void reloadWork();
+                },
+                refresh: async (branch, msg, push) => {
+                  await load(repo, branch, false, msg);
+                  await reloadWork();
+                  if (push) await quickRemote("push", undefined, undefined, branch);
+                },
+              }}
               repo={repo}
               branchLabel={historyRemote ? historyRemote.branch.full : (b?.name ?? "")}
               loading={historyRemote ? historyRemote.loading : false}
@@ -2162,10 +2186,13 @@ function App() {
             style={{ display: mode === "ide" ? "flex" : "none" }}
           >
             <IdeView
+              key={JSON.stringify([repo,current?.name])}
+              branch={current?.name??""}
+              request={ideRequest?.repo===repo && ideRequest.branch===current?.name ? ideRequest:undefined}
               repo={repo}
               workSnap={workSnap}
               onSaved={() => void reloadWork()}
-              notify={(msg) => say(msg)}
+              notify={say}
             />
           </div>
         )}

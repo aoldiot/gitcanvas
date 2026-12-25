@@ -646,3 +646,229 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[tauri::command]
+pub async fn history_switch(
+    path: String,
+    expected: Index,
+    branch: String,
+    start: Option<String>,
+) -> Result<(), String> {
+    run_blocking(move || {
+        let _lock = WRITES.lock().map_err(|_| "操作队列异常")?;
+        if inspect(&path)? != expected || !expected.files.is_empty() {
+            return Err("请先处理工作区变更并刷新后再切换".into());
+        }
+        git(
+            &path,
+            &["check-ref-format", &format!("refs/heads/{branch}")],
+        )?;
+        if branch.starts_with('-') {
+            return Err("无效分支名".into());
+        }
+        if let Some(oid) = start {
+            if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err("无效提交".into());
+            }
+            git(
+                &path,
+                &["switch", "--no-overwrite-ignore", "-c", &branch, &oid],
+            )?;
+        } else {
+            git(
+                &path,
+                &[
+                    "switch",
+                    "--no-overwrite-ignore",
+                    "--no-guess",
+                    "--",
+                    &branch,
+                ],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn history_fingerprint(path: String, file: String) -> Result<String, String> {
+    run_blocking(move || {
+        let status = git(
+            &path,
+            &[
+                "--literal-pathspecs",
+                "status",
+                "--porcelain=v1",
+                "--no-renames",
+                "-uall",
+                "-z",
+                "--",
+                &file,
+            ],
+        )?;
+        if !status
+            .split_terminator('\0')
+            .any(|s| s.get(3..) == Some(&file))
+        {
+            return Err("文件状态已变化".into());
+        }
+        fingerprint(&path, &file)
+    })
+    .await
+}
+
+fn submit_paths(
+    p: &str,
+    expected: &Index,
+    files: &[(String, String)],
+    message: Option<&str>,
+) -> Result<(), String> {
+    let _guard = WRITES.lock().map_err(|_| "操作队列异常")?;
+    if files.is_empty() || inspect(p)? != *expected {
+        return Err("分支、工作区或暂存区已变化，请重新选择文件".into());
+    }
+    let mut new_files = vec![];
+    let mut paths = vec![];
+    for (file, hash) in files {
+        let status = expected
+            .files
+            .split_terminator('\0')
+            .find(|s| s.get(3..) == Some(file.as_str()))
+            .ok_or("无效文件")?;
+        if status.starts_with("??") {
+            new_files.push(file.as_str());
+        } else if !status.starts_with(' ') && status.as_bytes()[1] != b' ' {
+            return Err(format!("{file} 已部分暂存，请在工作区处理"));
+        }
+        if fingerprint(p, file)? != *hash {
+            return Err(format!("{file} 内容已变化，请重新选择"));
+        }
+        paths.push(file.as_str());
+    }
+    let run = |mut args: Vec<&str>, names: &[&str]| {
+        args.push("--");
+        git(p, &[args.as_slice(), names].concat()).map(|_| ())
+    };
+    let Some(msg) = message else {
+        return run(vec!["--literal-pathspecs", "add", "-A"], &paths);
+    };
+    if msg.trim().is_empty() {
+        return Err("请输入提交信息".into());
+    }
+    // Make untracked paths visible to commit --only without staging their contents.
+    if !new_files.is_empty() {
+        run(vec!["--literal-pathspecs", "add", "-N"], &new_files)?;
+    }
+    let result = run(
+        vec!["--literal-pathspecs", "commit", "--only", "-m", msg],
+        &paths,
+    );
+    if result.is_err() && !new_files.is_empty() {
+        run(
+            vec!["--literal-pathspecs", "reset", "-q", "HEAD"],
+            &new_files,
+        )?;
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn commit_selected_files(
+    path: String,
+    expected: Index,
+    files: Vec<(String, String)>,
+    message: Option<String>,
+) -> Result<(), String> {
+    run_blocking(move || submit_paths(&path, &expected, &files, message.as_deref())).await
+}
+
+#[test]
+fn history_commit_isolated_and_checked() {
+    let root = crate::conflict::scratch().unwrap();
+    let p = root.to_str().unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["config", "user.name", "Tester"],
+        vec!["config", "user.email", "t@example.com"],
+    ] {
+        git(p, &args).unwrap();
+    }
+    let file = "a[1] 空格";
+    for name in [file, "a1 空格"] {
+        fs::write(root.join(name), "before").unwrap();
+    }
+    git(p, &["add", "."]).unwrap();
+    git(p, &["commit", "-m", "init"]).unwrap();
+    fs::write(root.join("a1 空格"), "staged").unwrap();
+    git(p, &["add", "a1 空格"]).unwrap();
+    fs::write(root.join(file), "after").unwrap();
+    fs::write(root.join("new"), "new").unwrap();
+    let snapshot = inspect(p).unwrap();
+    let selected = [file, "new"].map(|f| (f.to_owned(), fingerprint(p, f).unwrap()));
+    fs::write(root.join(file), "changed").unwrap();
+    assert!(submit_paths(p, &snapshot, &selected, Some("stale")).is_err());
+    fs::write(root.join(file), "after").unwrap();
+    submit_paths(p, &snapshot, &selected, Some("only")).unwrap();
+    assert_eq!(git(p, &["show", "HEAD:a1 空格"]).unwrap(), "before");
+    assert_eq!(git(p, &["show", ":a1 空格"]).unwrap(), "staged");
+    assert_eq!(git(p, &["show", "HEAD:new"]).unwrap(), "new");
+    fs::write(root.join("a1 空格"), "partial").unwrap();
+    let partial = [("a1 空格".into(), fingerprint(p, "a1 空格").unwrap())];
+    assert!(submit_paths(p, &inspect(p).unwrap(), &partial, Some("partial")).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn history_branch_save_and_compare() {
+    use crate::editor::{read_head_file, write_repo_file};
+    let root = crate::conflict::scratch().unwrap();
+    let p = root.to_str().unwrap();
+    git(p, &["init", "-q"]).unwrap();
+    git(p, &["config", "user.name", "Tester"]).unwrap();
+    git(p, &["config", "user.email", "t@example.com"]).unwrap();
+    let file = "Demo.java";
+    fs::write(root.join(file), "base\n").unwrap();
+    git(p, &["add", "."]).unwrap();
+    git(p, &["commit", "-m", "init"]).unwrap();
+    let index = inspect(p).unwrap();
+    let branch = index.branch.clone();
+    let head = index.head.clone();
+    tauri::async_runtime::block_on(async {
+        history_switch(p.into(), index, "topic".into(), Some(head.clone()))
+            .await
+            .unwrap();
+        let save = |branch: String| {
+            write_repo_file(
+                p.into(),
+                file.into(),
+                "after\n".into(),
+                Some("base\n".into()),
+                Some(branch),
+                Some(head.clone()),
+            )
+        };
+        assert!(save(branch.clone()).await.is_err());
+        history_switch(p.into(), inspect(p).unwrap(), branch.clone(), None)
+            .await
+            .unwrap();
+        fs::write(root.join(file), "external").unwrap();
+        assert!(save(branch.clone()).await.is_err());
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), "external");
+        fs::write(root.join(file), "base\n").unwrap();
+        save(branch).await.unwrap();
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), "after\n");
+        assert_eq!(
+            read_head_file(p.into(), file.into(), Some(head))
+                .await
+                .unwrap(),
+            "base\n"
+        );
+        assert!(
+            history_switch(p.into(), inspect(p).unwrap(), "topic".into(), None)
+                .await
+                .is_err()
+        );
+    });
+    fs::remove_dir_all(root).unwrap();
+}

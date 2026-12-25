@@ -165,14 +165,45 @@ pub async fn read_repo_file(path: String, rel_path: String) -> Result<FileConten
 }
 
 #[tauri::command]
-pub async fn read_head_file(path: String, rel_path: String) -> Result<String, String> {
+pub async fn read_head_file(
+    path: String,
+    rel_path: String,
+    revision: Option<String>,
+) -> Result<String, String> {
     run_blocking(move || {
         let rel = normalize_rel_path(&rel_path)?;
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         if rel_str.is_empty() {
             return Ok(String::new());
         }
-        let spec = format!("HEAD:{rel_str}");
+        let rev = revision.as_deref().unwrap_or("HEAD");
+        if rev != "HEAD"
+            && (!(rev.len() == 40 || rev.len() == 64)
+                || !rev.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err("无效提交".into());
+        }
+        let spec = format!("{rev}:{rel_str}");
+        if revision.is_some() {
+            // A path may not exist in the parent (new file or rename).
+            if git(
+                &path,
+                &["ls-tree", "-z", rev, "--", &format!(":(literal){rel_str}")],
+            )?
+            .is_empty()
+            {
+                return Ok(String::new());
+            }
+            let size = git(&path, &["cat-file", "-s", &spec])?;
+            if size.trim().parse::<u64>().unwrap_or(u64::MAX) > MAX_EDIT_FILE_BYTES {
+                return Err("对比版本过大，无法编辑".into());
+            }
+            let content = git(&path, &["cat-file", "blob", &spec])?;
+            if content.contains('\0') {
+                return Err("对比版本为二进制文件".into());
+            }
+            return Ok(content);
+        }
         match git(&path, &["show", &spec]) {
             Ok(out) => Ok(out),
             Err(_) => Ok(String::new()),
@@ -186,9 +217,26 @@ pub async fn write_repo_file(
     path: String,
     rel_path: String,
     content: String,
+    expected: Option<String>,
+    branch: Option<String>,
+    head: Option<String>,
 ) -> Result<(), String> {
     run_blocking(move || {
+        let _guard = crate::merge::WRITES.lock().map_err(|_| "操作队列异常")?;
+        if let Some(branch) = branch {
+            let (current, oid) = crate::merge::ready(&path)?;
+            if current != branch || head.is_some_and(|v| v != oid) {
+                return Err("分支或 HEAD 已变化，请重新打开编辑器".into());
+            }
+        }
         let (_root, full) = safe_repo_path(&path, &rel_path)?;
+        if let Some(old) = expected {
+            if full != _root.join(&rel_path)
+                || fs::read(&full).ok().as_deref() != Some(old.as_bytes())
+            {
+                return Err("文件已在外部修改、删除或为链接，请重新读取后再保存".into());
+            }
+        }
         if full.is_dir() {
             return Err("目标路径是文件夹，无法写入".into());
         }
