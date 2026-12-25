@@ -1039,17 +1039,26 @@ button:disabled {
   background: color-mix(in srgb, var(--c) 15%, var(--card));
   border: 1px solid color-mix(in srgb, var(--c) 62%, transparent);
 }
-.commit.appliedCommit > span {
+.commit.ghostCommit b {
+  border-style: dashed;
+  border-width: 2px;
+  background: var(--bg);
+  opacity: 0.72;
+}
+.commit.ghostCommit > span {
   background: color-mix(in srgb, var(--c) 5%, var(--card));
-  border: 1px dashed color-mix(in srgb, var(--c) 52%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--c) 55%, transparent);
 }
-.commit.appliedCommit:hover > span {
+.commit.ghostCommit:hover > span {
   background: color-mix(in srgb, var(--c) 10%, var(--card));
-  border-color: color-mix(in srgb, var(--c) 72%, transparent);
+  border-color: color-mix(in srgb, var(--c) 78%, transparent);
 }
-.commit.appliedCommit.active > span {
+.commit.ghostCommit.active > span {
   background: color-mix(in srgb, var(--c) 14%, var(--card));
   border: 1.5px dashed var(--c);
+}
+.commit.ghostCommit .commitTitle {
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
 }
 .commit code {
   display: flex;

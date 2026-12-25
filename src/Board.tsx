@@ -1,6 +1,7 @@
 import type { Incoming } from "./RemoteCompare";
 import type { RemoteBranch } from "./Remote";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Application, Graphics } from "pixi.js";
 import {
   GitBranch,
@@ -28,6 +29,7 @@ type View = Pt & { z: number };
 
 import { layout, pitch, selectedCommits, fitView, type AlignMode } from "./tree";
 export default function Board({
+  repo,
   visible,
   rows,
   selected,
@@ -52,6 +54,7 @@ export default function Board({
   onBranchContext,
   onCommitContext,
 }: {
+  repo: string;
   visible: boolean;
   rows: Branch[];
   selected: number;
@@ -169,9 +172,121 @@ export default function Board({
     () => new Set(diff?.missing.map((c) => c.oid) ?? []),
     [diff],
   );
-  const appliedOids = useMemo(
-    () => new Set(diff?.applied ?? []),
-    [diff],
+  const checkedAppliedRef = useRef<Set<string>>(new Set());
+  const [appliedPairs, setAppliedPairs] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    checkedAppliedRef.current = new Set();
+    setAppliedPairs(new Set());
+  }, [repo]);
+
+  const ghostCandidates = useMemo(() => {
+    if (order.length < 2) return [];
+    const laneOidSets = new Map<number, Set<string>>();
+    const lanePatchSets = new Map<number, Set<string>>();
+    for (const lane of order) {
+      const oids = new Set<string>();
+      const ps = new Set<string>();
+      for (const c of logs[lane] ?? []) {
+        oids.add(c.oid);
+        if (patches[c.oid]) ps.add(patches[c.oid]);
+      }
+      laneOidSets.set(lane, oids);
+      lanePatchSets.set(lane, ps);
+    }
+
+    const byY = new Map<number, { lanes: Set<number>; rep: { lane: number; commit: Commit } }>();
+    for (const n of tree.nodes.values()) {
+      if (!order.includes(n.lane)) continue;
+      let entry = byY.get(n.y);
+      if (!entry) {
+        entry = { lanes: new Set([n.lane]), rep: { lane: n.lane, commit: n.commit } };
+        byY.set(n.y, entry);
+      } else {
+        entry.lanes.add(n.lane);
+        if (n.lane === baseIndex) entry.rep = { lane: n.lane, commit: n.commit };
+      }
+    }
+
+    const sortedYs = [...byY.keys()].sort((a, b) => a - b);
+    const list: Array<{
+      key: string;
+      lane: number;
+      col: number;
+      y: number;
+      srcLane: number;
+      commit: Commit;
+      targetTip: string;
+    }> = [];
+    for (const y of sortedYs) {
+      const row = byY.get(y)!;
+      const c = row.rep.commit;
+      const cPatch = patches[c.oid];
+      for (let col = 0; col < order.length; col++) {
+        const lane = order[col];
+        if (row.lanes.has(lane)) continue;
+        const targetTip = rows[lane]?.oid;
+        if (!targetTip) continue;
+        // Skip if this commit (or its exact patch) already exists elsewhere in the lane.
+        if (laneOidSets.get(lane)?.has(c.oid)) continue;
+        if (cPatch && lanePatchSets.get(lane)?.has(cPatch)) continue;
+        // Avoid overlapping the branch header card.
+        const hy = tree.headers.get(lane) ?? 30;
+        if (y < hy + 72) continue;
+        list.push({
+          key: `${c.oid}:${targetTip}`,
+          lane,
+          col,
+          y,
+          srcLane: row.rep.lane,
+          commit: c,
+          targetTip,
+        });
+      }
+    }
+    return list;
+  }, [order, tree, logs, patches, rows, baseIndex]);
+
+  useEffect(() => {
+    if (!repo || !visible || ghostCandidates.length === 0) return;
+    const toCheck: Array<{ oid: string; parent: string | null; target: string }> = [];
+    const queued = new Set<string>();
+    for (const g of ghostCandidates) {
+      if (checkedAppliedRef.current.has(g.key) || queued.has(g.key)) continue;
+      queued.add(g.key);
+      const firstParent = g.commit.parents.split(" ").filter(Boolean)[0] ?? null;
+      toCheck.push({ oid: g.commit.oid, parent: firstParent, target: g.targetTip });
+      if (toCheck.length >= 120) break;
+    }
+    if (toCheck.length === 0) return;
+    for (const item of toCheck) {
+      checkedAppliedRef.current.add(`${item.oid}:${item.target}`);
+    }
+    let live = true;
+    invoke<[string, string][]>("check_commits_applied", { path: repo, items: toCheck })
+      .then((hits) => {
+        if (!live || !hits.length) return;
+        setAppliedPairs((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const [oid, target] of hits) {
+            const k = `${oid}:${target}`;
+            if (!next.has(k)) {
+              next.add(k);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [repo, visible, ghostCandidates]);
+
+  const ghostNodes = useMemo(
+    () => ghostCandidates.filter((g) => appliedPairs.has(g.key)),
+    [ghostCandidates, appliedPairs],
   );
   const baseOids = useMemo(
     () => new Set((baseIndex >= 0 ? logs[baseIndex] : undefined)?.map((c) => c.oid) ?? []),
@@ -434,13 +549,27 @@ export default function Board({
       }
       ink.stroke({ color, width: 2.4 });
     };
-    // Draw subtle horizontal alignment rails between matched commits across branches.
-    for (const { a, b } of tree.alignedPairs) {
-      if (a.y !== b.y) continue;
-      const x1 = Math.min(a.x, b.x) + 8;
-      const x2 = Math.max(a.x, b.x) - 8;
-      for (let x = x1; x < x2; x += 8) {
-        ink.moveTo(x, a.y).lineTo(Math.min(x + 4, x2), a.y);
+    // Draw subtle horizontal alignment rails between matched commits (including ghost cards) across branches.
+    const rowXs = new Map<number, number[]>();
+    for (const n of tree.nodes.values()) {
+      const list = rowXs.get(n.y) ?? [];
+      list.push(n.x);
+      rowXs.set(n.y, list);
+    }
+    for (const g of ghostNodes) {
+      const list = rowXs.get(g.y) ?? [];
+      list.push(g.col * pitch + 18);
+      rowXs.set(g.y, list);
+    }
+    for (const [ry, xs] of rowXs) {
+      if (xs.length < 2) continue;
+      xs.sort((a, b) => a - b);
+      for (let idx = 0; idx < xs.length - 1; idx++) {
+        const x1 = xs[idx] + 8;
+        const x2 = xs[idx + 1] - 8;
+        for (let x = x1; x < x2; x += 8) {
+          ink.moveTo(x, ry).lineTo(Math.min(x + 4, x2), ry);
+        }
       }
       ink.stroke({ color: 0x8b7aff, alpha: 0.32, width: 1.5 });
     }
@@ -456,7 +585,7 @@ export default function Board({
           link(n.x, n.y, p.x, p.y, j ? p.lane : n.lane, j > 0),
         );
     }
-  }, [ink, tree, rows, order]);
+  }, [ink, tree, rows, order, ghostNodes]);
   useLayoutEffect(() => {
     if (ink) {
       ink.position.set(v.x, v.y);
@@ -836,7 +965,6 @@ export default function Board({
           const isPatch = isAligned && patchMatches.has(c.oid);
           const isExtra = lane===selected && selected!==baseIndex && extraOids.has(c.oid);
           const isMissing = lane===baseIndex && selected!==baseIndex && missingOids.has(c.oid);
-          const isApplied = (isExtra || isMissing) && appliedOids.has(c.oid);
           const isShared = !isExtra && !isMissing && (isAligned || (lane!==baseIndex && baseOids.has(c.oid)));
           return (
             <button
@@ -853,15 +981,13 @@ export default function Board({
                 c.title +
                 " · " +
                 c.author +
-                (isApplied
-                  ? " · 代码改动已存在于 " + (isExtra ? base : rows[selected]?.name) + "，无需重复合并"
-                  : isAligned
-                    ? isPatch ? " · 等价补丁，提交 ID 不同，仍计入独有历史" : " · 相同提交 ID"
-                    : isExtra
-                      ? " · 相对 " + base + " 多出的提交"
-                      : isMissing
-                        ? " · " + rows[selected]?.name + " 缺少此提交"
-                        : "") +
+                (isAligned
+                  ? isPatch ? " · 等价补丁，提交 ID 不同，仍计入独有历史" : " · 相同提交 ID"
+                  : isExtra
+                    ? " · 相对 " + base + " 多出的提交"
+                    : isMissing
+                      ? " · " + rows[selected]?.name + " 缺少此提交"
+                      : "") +
                 " · 拖到分支挑选，拖到底部回滚"
               }
               className={
@@ -869,9 +995,8 @@ export default function Board({
                 (introduced.has(c.oid) ? "introduced " : "") +
                 (pickedIds.has(id) ? "picked " : "") +
                 (isAligned ? "alignedCommit " : "") +
-                (isApplied ? "appliedCommit " : "") +
-                (isExtra && !isApplied ? "extraCommit " : "") +
-                (isMissing && !isApplied ? "missingCommit " : "") +
+                (isExtra ? "extraCommit " : "") +
+                (isMissing ? "missingCommit " : "") +
                 (isShared ? "sharedCommit " : "") +
                 (linking?.restorePoint?.oid === c.oid ? "rollbackTarget " : "") +
                 (active === c.oid ? "active" : "")
@@ -909,9 +1034,8 @@ export default function Board({
                   <span className="authorTag">{c.author}</span>
                   <span className="commitHash">{c.oid.slice(0, 7)}</span>
                   {unpushed?.has(c.oid) && <i className="commitTag unpushed">待推送</i>}
-                  {isApplied && <i className="commitTag applied">已含改动</i>}
-                  {!isApplied && isExtra && !isAligned && <i className="commitTag extra">多出</i>}
-                  {!isApplied && isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
+                  {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
+                  {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
                 </code>
                 <time className="commitTime">
                   {new Date(c.time * 1000).toLocaleString("sv-SE").slice(0, 16)}
@@ -920,6 +1044,45 @@ export default function Board({
             </button>
           );
         })}
+        {ghostNodes.map((g) => (
+          <button
+            key={`ghost:${g.lane}:${g.commit.oid}:${g.y}`}
+            type="button"
+            className={"commit ghostCommit " + (active === g.commit.oid ? "active" : "")}
+            style={
+              {
+                left: g.col * pitch + 8,
+                top: g.y - 32,
+                "--c": colors[g.lane % 5],
+              } as React.CSSProperties
+            }
+            title={
+              `${g.commit.title} · ${g.commit.author} · 此提交不在 ${rows[g.lane]?.name} 历史中，但代码改动已通过其他提交包含在 ${rows[g.lane]?.name} 中（点击查看原提交）`
+            }
+            onPointerDown={(e) => {
+              if (panMode || e.button !== 0) return;
+              e.stopPropagation();
+            }}
+            onClick={() => {
+              if (panMode) return;
+              const idx = logs[g.srcLane]?.findIndex((item) => item.oid === g.commit.oid) ?? -1;
+              if (idx >= 0) select(g.srcLane, idx, false);
+            }}
+          >
+            <b />
+            <span>
+              <span className="commitTitle">{g.commit.title}</span>
+              <code>
+                <span className="authorTag">{g.commit.author}</span>
+                <span className="commitHash">{g.commit.oid.slice(0, 7)}</span>
+                <i className="commitTag applied">已含改动</i>
+              </code>
+              <time className="commitTime">
+                {new Date(g.commit.time * 1000).toLocaleString("sv-SE").slice(0, 16)}
+              </time>
+            </span>
+          </button>
+        ))}
       </div>
       {linking && moving && (
         <>

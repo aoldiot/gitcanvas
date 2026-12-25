@@ -1779,6 +1779,7 @@ function App() {
               {filterBar}
               <Board
                 key={repo}
+                repo={repo}
                 visible={mode === "canvas"}
                 transfer={(i, c, j, action) => {
                   if (!busy)

@@ -241,6 +241,7 @@ fn main() {
             patch_ids,
             branches::compare_tips,
             branches::branch_diff,
+            branches::check_commits_applied,
             merge::preview_merge,
             merge::apply_merge,
             merge::repo_in_progress,

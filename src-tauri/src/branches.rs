@@ -248,16 +248,50 @@ fn detect_applied_commits(
         return applied.into_iter().collect();
     }
 
-    let _ = detect_applied_inner(p, base_ref, target_ref, &candidates, &mut applied);
+    let mut pairs = std::collections::HashSet::<(String, String)>::new();
+    let _ = detect_applied_pairs(p, &candidates, &mut pairs);
+    for (oid, _) in pairs {
+        applied.insert(oid);
+    }
     applied.into_iter().collect()
 }
 
-fn detect_applied_inner(
+#[derive(Deserialize)]
+pub struct AppliedCheckItem {
+    pub oid: String,
+    pub parent: Option<String>,
+    pub target: String,
+}
+
+#[tauri::command]
+pub async fn check_commits_applied(
+    path: String,
+    items: Vec<AppliedCheckItem>,
+) -> Result<Vec<(String, String)>, String> {
+    run_blocking(move || {
+        let is_oid = |s: &str| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let mut candidates = Vec::with_capacity(items.len());
+        for item in items {
+            if !is_oid(&item.oid) || !is_oid(&item.target) {
+                continue;
+            }
+            let parent = item.parent.filter(|p| is_oid(p));
+            candidates.push((item.oid, parent, item.target));
+        }
+        if candidates.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut pairs = std::collections::HashSet::<(String, String)>::new();
+        let _ = detect_applied_pairs(&path, &candidates, &mut pairs);
+        Ok(pairs.into_iter().collect())
+    })
+    .await
+}
+
+fn detect_applied_pairs(
     p: &str,
-    base_ref: &str,
-    target_ref: &str,
     candidates: &[(String, Option<String>, String)],
-    applied: &mut std::collections::HashSet<String>,
+    applied: &mut std::collections::HashSet<(String, String)>,
 ) -> Result<(), String> {
     // Resolve all needed tree OIDs in a single `git rev-parse` call.
     let mut rev_keys = Vec::<String>::new();
@@ -267,10 +301,9 @@ fn detect_applied_inner(
             rev_keys.push(id.to_owned());
         }
     };
-    push_key(base_ref);
-    push_key(target_ref);
-    for (oid, parent, _) in candidates {
+    for (oid, parent, dest_ref) in candidates {
         push_key(oid);
+        push_key(dest_ref);
         if let Some(par) = parent {
             push_key(par);
         }
@@ -318,7 +351,7 @@ fn detect_applied_inner(
 
     // Build virtual ours/theirs commit files for batch hashing.
     let mut file_paths = String::new();
-    let mut jobs = Vec::<(String, String)>::new(); // (candidate_oid, expected_dest_tree)
+    let mut jobs = Vec::<(String, String, String)>::new(); // (candidate_oid, dest_ref, expected_dest_tree)
 
     for (idx, (oid, parent, dest_ref)) in candidates.iter().enumerate() {
         let Some(c_tree) = tree_map.get(oid) else {
@@ -332,7 +365,7 @@ fn detect_applied_inner(
             Some(par) => {
                 if tree_map.get(par) == Some(c_tree) {
                     // Commit itself introduces no tree diff.
-                    applied.insert(oid.clone());
+                    applied.insert((oid.clone(), dest_ref.clone()));
                     continue;
                 }
                 par.clone()
@@ -384,7 +417,7 @@ fn detect_applied_inner(
         file_paths.push('\n');
         file_paths.push_str(&theirs_path.to_string_lossy());
         file_paths.push('\n');
-        jobs.push((oid.clone(), dest_tree.clone()));
+        jobs.push((oid.clone(), dest_ref.clone(), dest_tree.clone()));
     }
 
     if jobs.is_empty() {
@@ -437,7 +470,7 @@ fn detect_applied_inner(
     //   <status>\0<tree-oid>\0[<conflict-file>\0...]\0
     let parts: Vec<&[u8]> = merge_out.stdout.split(|b| *b == 0).collect();
     let mut pos = 0usize;
-    for (oid, dest_tree) in &jobs {
+    for (oid, dest_ref, dest_tree) in &jobs {
         if pos + 1 >= parts.len() {
             break;
         }
@@ -452,7 +485,7 @@ fn detect_applied_inner(
             pos += 1;
         }
         if status == b"1" && merged_tree == dest_tree.as_bytes() {
-            applied.insert(oid.clone());
+            applied.insert((oid.clone(), dest_ref.clone()));
         }
     }
     Ok(())
