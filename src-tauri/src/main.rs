@@ -130,23 +130,58 @@ async fn branches(path: String) -> Result<String, String> {
     .await
 }
 #[tauri::command]
-async fn history(path: String, oid: String) -> Result<String, String> {
+async fn history(
+    path: String,
+    oid: String,
+    since: Option<i64>,
+    until: Option<i64>,
+    limit: Option<usize>,
+) -> Result<String, String> {
     if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("提交 ID 无效".into());
     }
     run_blocking(move || {
-        git(
-            &path,
-            &[
-                "log",
-                "--no-show-signature",
-                "--topo-order",
-                "-60",
-                "--format=%H%x00%s%x00%an%x00%at%x00%P",
-                &oid,
-                "--",
-            ],
-        )
+        let max_n = limit.unwrap_or(300).clamp(1, 2000);
+        let limit_arg = format!("-{max_n}");
+        let since_arg = since.filter(|v| *v > 0).map(|v| format!("--since={v}"));
+        let until_arg = until.filter(|v| *v > 0).map(|v| format!("--until={v}"));
+        let mut args: Vec<&str> = vec![
+            "log",
+            "--no-show-signature",
+            "--topo-order",
+            &limit_arg,
+            "--format=%H%x00%s%x00%an%x00%at%x00%P",
+        ];
+        if let Some(ref s) = since_arg {
+            args.push(s);
+        }
+        if let Some(ref u) = until_arg {
+            args.push(u);
+        }
+        args.push(&oid);
+        args.push("--");
+        git(&path, &args)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn repo_authors(path: String) -> Result<Vec<String>, String> {
+    run_blocking(move || {
+        let out = git(&path, &["shortlog", "-sn", "--all"])?;
+        let mut seen = std::collections::HashSet::<String>::new();
+        let mut authors = Vec::new();
+        for line in out.lines() {
+            let name = line
+                .split_once('\t')
+                .map(|(_, n)| n.trim())
+                .unwrap_or("")
+                .to_owned();
+            if !name.is_empty() && seen.insert(name.clone()) {
+                authors.push(name);
+            }
+        }
+        Ok(authors)
     })
     .await
 }
@@ -238,6 +273,7 @@ fn main() {
             open_project_home,
             branches,
             history,
+            repo_authors,
             patch_ids,
             branches::compare_tips,
             branches::branch_diff,

@@ -56,8 +56,14 @@ export async function each<T>(
 
 export const readRepository = reader(4);
 
+export type HistoryQuery = {
+  since?: number;
+  until?: number;
+  limit?: number;
+};
+
 export function repositoryReads(
-  history: (path: string, oid: string) => Promise<Commit[]>,
+  history: (path: string, oid: string, query?: HistoryQuery) => Promise<Commit[]>,
   compare: (
     path: string,
     base: string,
@@ -68,8 +74,10 @@ export function repositoryReads(
   const logs = cache<Commit[]>(128);
   const counts = cache<[number, number]>(2048);
   return {
-    history: (path: string, oid: string) =>
-      logs(path + "\0" + oid, () => run(() => history(path, oid))),
+    history: (path: string, oid: string, query?: HistoryQuery) => {
+      const qKey = `${query?.since ?? ""}:${query?.until ?? ""}:${query?.limit ?? ""}`;
+      return logs(path + "\0" + oid + "\0" + qKey, () => run(() => history(path, oid, query)));
+    },
     async statuses(
       path: string,
       base: string,

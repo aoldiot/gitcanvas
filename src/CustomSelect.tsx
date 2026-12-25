@@ -184,7 +184,7 @@ export type DateFilter = {
 };
 
 export const emptyDateFilter: DateFilter = {
-  preset: "all",
+  preset: "30d",
   from: "",
   to: "",
 };
@@ -245,7 +245,7 @@ export function DateRangePicker({
 
   const label =
     value.preset === "all"
-      ? "日期"
+      ? "全部日期"
       : value.preset === "today"
         ? "今天"
         : value.preset === "3d"
@@ -253,7 +253,7 @@ export function DateRangePicker({
           : value.preset === "7d"
             ? "近一周"
             : value.preset === "30d"
-              ? "近一月"
+              ? "近 1 个月"
               : `${value.from || "…"} ~ ${value.to || "…"}`;
 
   const presets: Array<[DateFilter["preset"], string]> = [
@@ -261,7 +261,7 @@ export function DateRangePicker({
     ["today", "今天"],
     ["3d", "近 3 天"],
     ["7d", "近一周"],
-    ["30d", "近一月"],
+    ["30d", "近 1 个月"],
   ];
 
   return (

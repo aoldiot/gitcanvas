@@ -12,7 +12,7 @@ import {
   type PullPreview,
   type PullStrategy,
 } from "./PullDialog";
-import { each, repositoryReads } from "./repository";
+import { each, repositoryReads, type HistoryQuery } from "./repository";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -130,7 +130,17 @@ function restoreBase(repo: string, rows: Branch[]) {
   return defaultBase(rows);
 }
 const reads = repositoryReads(
-  async (path, oid) => (await invoke<string>("history", { path, oid })).trimEnd().split("\n").map(parse),
+  async (path, oid, query) => {
+    const raw = await invoke<string>("history", {
+      path,
+      oid,
+      since: query?.since ?? null,
+      until: query?.until ?? null,
+      limit: query?.limit ?? null,
+    });
+    const trimmed = raw.trimEnd();
+    return trimmed ? trimmed.split("\n").filter(Boolean).map(parse) : [];
+  },
   (path, base, target) => invoke<[number, number]>("compare_tips", { path, base, target }),
 );
 
@@ -332,7 +342,7 @@ function App() {
       // so the canvas updates smoothly without flickering or resetting scroll.
       const freshLogs: Record<number, Commit[]> = {};
       await each(visible, async (i) => {
-        freshLogs[i] = await reads.history(p, result[i].oid);
+        freshLogs[i] = await reads.history(p, result[i].oid, historyQueryRef.current);
       }, () => ticket === generation.current);
 
       if (ticket !== generation.current) return;
@@ -1027,7 +1037,7 @@ function App() {
       const missing = order.filter((i) => !logs[i] && rows[i]);
       await each(missing, async (i) => {
         try {
-          const items = await reads.history(repo, rows[i].oid);
+          const items = await reads.history(repo, rows[i].oid, historyQueryRef.current);
           if (live) setLogs((old) => ({ ...old, [i]: items }));
         } catch (e) {
           if (live) say(String(e));
@@ -1167,6 +1177,89 @@ function App() {
   const [filterCase, setFilterCase] = useState(false);
   const [filterAuthors, setFilterAuthors] = useState<string[]>([]);
   const [dateFilter, setDateFilter] = useState<DateFilter>(emptyDateFilter);
+  const [repoAuthors, setRepoAuthors] = useState<string[]>([]);
+
+  const historyQuery = useMemo<HistoryQuery>(() => {
+    if (dateFilter.preset === "all") return { limit: 1000 };
+    const { min, max } = dateFilterBounds(dateFilter);
+    return {
+      since: min > 0 ? min : undefined,
+      until: max > 0 ? max : undefined,
+      limit: 500,
+    };
+  }, [dateFilter]);
+  const historyQueryRef = useRef<HistoryQuery>(historyQuery);
+  historyQueryRef.current = historyQuery;
+
+  // Scan ALL authors across full git history regardless of date filter.
+  useEffect(() => {
+    if (!repo) {
+      setRepoAuthors([]);
+      return;
+    }
+    let live = true;
+    invoke<string[]>("repo_authors", { path: repo })
+      .then((list) => {
+        if (live) setRepoAuthors(list);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [repo, rows]);
+
+  // Reload visible branch histories & remote history whenever the date range changes.
+  const prevDateFilterRef = useRef<DateFilter>(dateFilter);
+  useEffect(() => {
+    const prev = prevDateFilterRef.current;
+    if (
+      prev.preset === dateFilter.preset &&
+      prev.from === dateFilter.from &&
+      prev.to === dateFilter.to
+    ) {
+      return;
+    }
+    prevDateFilterRef.current = dateFilter;
+    if (!repo || !rows.length) return;
+    let live = true;
+    const indices = new Set<number>(order);
+    if (rows[selected]) indices.add(selected);
+    const listToReload = [...indices].filter((i) => rows[i]);
+    const nextLogs: Record<number, Commit[]> = {};
+    void each(
+      listToReload,
+      async (i) => {
+        try {
+          nextLogs[i] = await reads.history(repo, rows[i].oid, historyQuery);
+        } catch {
+          nextLogs[i] = [];
+        }
+      },
+      () => live,
+    ).then(() => {
+      if (live) setLogs(nextLogs);
+    });
+    if (historyRemote) {
+      const rb = historyRemote.branch;
+      const reqId = ++historyRemoteReq.current;
+      setHistoryRemote((old) => (old ? { ...old, loading: true } : null));
+      reads
+        .history(repo, rb.oid, historyQuery)
+        .then((items) => {
+          if (reqId === historyRemoteReq.current && activeRepo.current === repo) {
+            setHistoryRemote({ branch: rb, commits: items, loading: false });
+          }
+        })
+        .catch(() => {
+          if (reqId === historyRemoteReq.current) {
+            setHistoryRemote((old) => (old ? { ...old, loading: false } : null));
+          }
+        });
+    }
+    return () => {
+      live = false;
+    };
+  }, [repo, dateFilter, historyQuery]);
 
   function sortByAhead() {
     const sorted = [...order].sort((a, b) => {
@@ -1193,7 +1286,7 @@ function App() {
     M("history");
     if (!logs[i]) {
       try {
-        const items = await reads.history(repo, row.oid);
+        const items = await reads.history(repo, row.oid, historyQueryRef.current);
         if (activeRepo.current === repo) {
           setLogs((old) => ({ ...old, [i]: items }));
         }
@@ -1210,7 +1303,7 @@ function App() {
     M("history");
     setHistoryRemote({ branch: rb, commits: [], loading: true });
     try {
-      const items = await reads.history(repo, rb.oid);
+      const items = await reads.history(repo, rb.oid, historyQueryRef.current);
       if (reqId === historyRemoteReq.current && activeRepo.current === repo) {
         setHistoryRemote({ branch: rb, commits: items, loading: false });
       }
@@ -1222,16 +1315,30 @@ function App() {
     }
   }
   const allAuthors = useMemo(() => {
-    const set = new Set<string>();
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const a of repoAuthors) {
+      if (a && !seen.has(a)) {
+        seen.add(a);
+        ordered.push(a);
+      }
+    }
+    const extra: string[] = [];
     const lists =
       mode === "history" && historyRemote
         ? [historyRemote.commits]
         : Object.values(logs);
     for (const list of lists) {
-      for (const c of list) if (c.author) set.add(c.author);
+      for (const c of list) {
+        if (c.author && !seen.has(c.author)) {
+          seen.add(c.author);
+          extra.push(c.author);
+        }
+      }
     }
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [logs, mode, historyRemote]);
+    extra.sort((a, b) => a.localeCompare(b));
+    return [...ordered, ...extra];
+  }, [repoAuthors, logs, mode, historyRemote]);
 
   const hasFilter = !!(
     filterText.trim() ||
