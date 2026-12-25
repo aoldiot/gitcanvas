@@ -1,5 +1,5 @@
-import type { Incoming } from "./RemoteCompare";
-import type { RemoteBranch } from "./Remote";
+import type { Incoming } from "../git/RemoteCompare";
+import type { RemoteBranch } from "../git/Remote";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Application, Graphics } from "pixi.js";
@@ -23,11 +23,11 @@ import {
   type BranchDiff,
   type BranchStatus,
   type Commit,
-} from "./data";
+} from "../../lib/data";
 type Pt = { x: number; y: number };
 type View = Pt & { z: number };
 
-import { layout, pitch, headerOffset, selectedCommits, fitView, type AlignMode } from "./tree";
+import { layout, pitch, headerOffset, selectedCommits, fitView, type AlignMode } from "../../lib/tree";
 export default function Board({
   repo,
   visible,

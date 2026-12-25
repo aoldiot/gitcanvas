@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo, useLayoutEffect } from "react";
-import { parseSideBySide, unifiedRows } from "./diff";
+import { parseSideBySide, unifiedRows } from "../../lib/diff";
 
 const height = 21;
 export function WorkDiff({

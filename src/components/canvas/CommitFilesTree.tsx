@@ -11,8 +11,8 @@ import {
   Rows3,
   X,
 } from "lucide-react";
-import type { Commit } from "./data";
-import { WorkDiff } from "./WorkDiff";
+import type { Commit } from "../../lib/data";
+import { WorkDiff } from "../work/WorkDiff";
 
 type ChangedFile = {
   status: string;

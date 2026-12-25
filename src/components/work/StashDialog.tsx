@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArchiveRestore, Loader2, Trash2, X } from "lucide-react";
-import { ago } from "./data";
+import { ago } from "../../lib/data";
 
 export type StashFile = {
   path: string;

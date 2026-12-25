@@ -10,9 +10,9 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { ago, type Branch, type Commit } from "./data";
-import type { RemoteBranch } from "./Remote";
-import { WorkDiff } from "./WorkDiff";
+import { ago, type Branch, type Commit } from "../../lib/data";
+import type { RemoteBranch } from "../git/Remote";
+import { WorkDiff } from "../work/WorkDiff";
 
 function formatSmartTime(unixSec: number) {
   const d = new Date(unixSec * 1000);

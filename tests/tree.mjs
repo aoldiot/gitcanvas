@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { layout } from "../src/tree.ts";
-import { parse } from "../src/data.ts";
+import { layout } from "../src/lib/tree.ts";
+import { parse } from "../src/lib/data.ts";
 const cwd = mkdtempSync(join(tmpdir(), "gitcanvas-"));
 const git = (...args) =>
   execFileSync(
@@ -153,7 +153,7 @@ try {
   rmSync(cwd, { recursive: true });
 }
 
-const { selectedCommits, fitView } = await import("../src/tree.ts");
+const { selectedCommits, fitView } = await import("../src/lib/tree.ts");
 const lanes = Array.from({length: 100}, (_, lane)=>Array.from({length:60},(_,i)=>({
   oid:lane+"-"+i,parents:i===59?"":lane+"-"+(i+1),time:100-i,title:"shared title",author:"test"
 })));

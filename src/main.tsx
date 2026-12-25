@@ -1,22 +1,22 @@
-import { useUpdates } from "./Updates";
-import { BatchPreview } from "./BatchPreview";
-import { useWorkStatus } from "./useWorkStatus";
-import { mergeLabel } from "./workModel";
-import { ScanDialog } from "./ScanDialog";
-import { CreateDialog, CloneDialog, ConnectionDialog } from "./Connections";
-import { RemoteCompare, useTracking } from "./RemoteCompare";
+import { useUpdates } from "./components/repo/Updates";
+import { BatchPreview } from "./components/git/BatchPreview";
+import { useWorkStatus } from "./hooks/useWorkStatus";
+import { mergeLabel } from "./lib/workModel";
+import { ScanDialog } from "./components/repo/ScanDialog";
+import { CreateDialog, CloneDialog, ConnectionDialog } from "./components/repo/Connections";
+import { RemoteCompare, useTracking } from "./components/git/RemoteCompare";
 import {
   PullDialog,
   type PullOptions,
   type PullPreloaded,
   type PullPreview,
   type PullStrategy,
-} from "./PullDialog";
-import { each, repositoryReads, type HistoryQuery } from "./repository";
+} from "./components/git/PullDialog";
+import { each, repositoryReads, type HistoryQuery } from "./lib/repository";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { invoke } from "./gitInvoke";
+import { invoke } from "./lib/gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   GitBranch,
@@ -60,13 +60,13 @@ import {
   ArrowDownLeft,
   Tag,
 } from "lucide-react";
-import type { AlignMode } from "./tree";
+import type { AlignMode } from "./lib/tree";
 import {
   applySettings,
   loadSettings,
   SettingsDialog,
   type AppSettings,
-} from "./Settings";
+} from "./components/repo/Settings";
 import {
   CustomSelect,
   MultiSelect,
@@ -74,10 +74,10 @@ import {
   dateFilterBounds,
   emptyDateFilter,
   type DateFilter,
-} from "./CustomSelect";
-import { HistoryView } from "./HistoryView";
-import { CommitFilesTree } from "./CommitFilesTree";
-import { Merge, type Pair } from "./Merge";
+} from "./components/common/CustomSelect";
+import { HistoryView } from "./components/history/HistoryView";
+import { CommitFilesTree } from "./components/canvas/CommitFilesTree";
+import { Merge, type Pair } from "./components/git/Merge";
 import {
   Modal,
   BranchDialog,
@@ -87,18 +87,18 @@ import {
   type Change,
   OperationError,
   type Edit,
-} from "./Actions";
+} from "./components/git/Actions";
 import {
   PushDialog,
   type PushTarget,
   RemoteDialog,
   type RemoteBranch,
   type RemoteInfo,
-} from "./Remote";
-import { WorkView } from "./WorkView";
-import { ConflictMerge, type ConflictRequest } from "./ConflictMerge";
-import { ContextMenu, type ContextMenuState } from "./ContextMenu";
-import Board from "./Board";
+} from "./components/git/Remote";
+import { WorkView } from "./components/work/WorkView";
+import { ConflictMerge, type ConflictRequest } from "./components/git/ConflictMerge";
+import { ContextMenu, type ContextMenuState } from "./components/common/ContextMenu";
+import Board from "./components/canvas/Board";
 import {
   parse,
   colors,
@@ -108,9 +108,9 @@ import {
   type BranchDiff,
   type BranchStatus,
   type Commit,
-} from "./data";
-import "./style.css";
-import "./connections.css";
+} from "./lib/data";
+import "./styles/style.css";
+import "./styles/connections.css";
 
 function restore(repo: string, rows: Branch[]) {
   const names: string[] = JSON.parse(
@@ -1662,6 +1662,38 @@ function App() {
             })()}
           </button>
           <em />
+          <button
+            disabled={busy || !repo}
+            title={
+              navigator.platform.includes("Mac")
+                ? "在 Finder 中打开"
+                : "在文件管理器中打开"
+            }
+            onClick={() => {
+              if (!repo) return;
+              invoke("open_in_file_manager", { path: repo }).catch((e) =>
+                say(String(e)),
+              );
+            }}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2.5" y="2.5" width="15" height="15" rx="3.5" />
+              <path d="M10.5 2.5C9.2 6.2 9.2 9.2 10.6 10.6H9.2C9.2 12.8 9.8 15.2 10.6 17.5" />
+              <circle cx="6.7" cy="7.6" r="0.7" fill="currentColor" stroke="none" />
+              <circle cx="13.3" cy="7.6" r="0.7" fill="currentColor" stroke="none" />
+              <path d="M6.4 13.1C7.6 14.3 12.4 14.3 13.6 13.1" />
+            </svg>
+          </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
           </button>

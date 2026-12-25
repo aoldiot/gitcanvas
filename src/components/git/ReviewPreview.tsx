@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import {
   ChevronDown,
   ChevronRight,
@@ -10,8 +10,8 @@ import {
   Rows3,
   X,
 } from "lucide-react";
-import { ago, type Commit } from "./data";
-import { parseSideBySide } from "./diff";
+import { ago, type Commit } from "../../lib/data";
+import { parseSideBySide } from "../../lib/diff";
 
 type FileChange = { status: string; path: string };
 

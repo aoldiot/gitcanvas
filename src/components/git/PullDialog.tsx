@@ -1,6 +1,6 @@
-import { mergeLabel } from "./workModel";
+import { mergeLabel } from "../../lib/workModel";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -15,7 +15,7 @@ import {
   type ConflictFile,
   type Resolution,
 } from "./ConflictMerge";
-import { parse, type Commit } from "./data";
+import { parse, type Commit } from "../../lib/data";
 import { ReviewPreview } from "./ReviewPreview";
 
 export type PullStrategy = "merge" | "ff" | "rebase";

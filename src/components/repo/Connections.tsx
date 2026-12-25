@@ -1,9 +1,9 @@
-import { invalidBranch } from "./workModel";
+import { invalidBranch } from "../../lib/workModel";
 import { useEffect, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Cloud, FolderOpen, Loader2, Plus, RefreshCw } from "lucide-react";
-import { Modal } from "./Actions";
+import { Modal } from "../git/Actions";
 
 const probe = (url: string) =>
   invoke<string[]>("probe_repository", { url: url.trim() });

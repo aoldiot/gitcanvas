@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import { Modal } from "./Actions";
-import type { Branch, Commit } from "./data";
+import type { Branch, Commit } from "../../lib/data";
 
 type Check = {
   ancestor: boolean;

@@ -1,9 +1,9 @@
-import { Modal } from "./Actions";
+import { Modal } from "../git/Actions";
 import { StashDialog } from "./StashDialog";
 import { WorkDiff } from "./WorkDiff";
-import { workFiles } from "./workModel";
+import { workFiles } from "../../lib/workModel";
 import { useEffect, useMemo, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import {
   Archive,
   ArchiveRestore,
@@ -17,7 +17,7 @@ import {
   Rows3,
   Upload,
 } from "lucide-react";
-import { ContextMenu, type ContextMenuState } from "./ContextMenu";
+import { ContextMenu, type ContextMenuState } from "../common/ContextMenu";
 
 export type WorkSnapshot = {
   branch: string;

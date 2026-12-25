@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { invoke, restartWhenIdle } from "../src/gitInvoke.ts";
+import { invoke, restartWhenIdle } from "../src/lib/gitInvoke.ts";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -34,7 +34,7 @@ await assert.rejects(
 await restartWhenIdle(async () => {});
 await assert.rejects(invoke("edit_work"), /重启/);
 
-import { releaseLines } from "../src/updateNotes.ts";
+import { releaseLines } from "../src/lib/updateNotes.ts";
 
 assert.deepEqual(
   releaseLines("\r\n- 新增：多选\r\n* 修复显示异常\n- 优化: 加载\n注意事项"),

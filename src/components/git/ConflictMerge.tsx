@@ -1,6 +1,6 @@
 import { Modal, OperationError } from "./Actions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import {
   ArrowDown,
   ArrowUp,

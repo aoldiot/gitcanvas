@@ -252,6 +252,27 @@ async fn patch_ids(
 }
 
 #[tauri::command]
+fn open_in_file_manager(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if path.trim().is_empty() || !p.exists() {
+        return Err("目录不存在".into());
+    }
+    #[cfg(target_os = "macos")]
+    let status = Command::new("open").arg(p).status();
+    #[cfg(target_os = "windows")]
+    let status = Command::new("explorer").arg(p).status();
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let status = Command::new("xdg-open").arg(p).status();
+
+    let status = status.map_err(|e| format!("无法打开目录：{e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("无法在文件管理器中打开目录".into())
+    }
+}
+
+#[tauri::command]
 fn open_project_home() -> Result<(), String> {
     let status = Command::new("open")
         .arg("https://github.com/aoldiot/gitcanvas")
@@ -271,6 +292,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             open_project_home,
+            open_in_file_manager,
             branches,
             history,
             repo_authors,

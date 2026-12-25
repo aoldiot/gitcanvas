@@ -1,6 +1,6 @@
-import { invalidBranch } from "./workModel";
+import { invalidBranch } from "../../lib/workModel";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import {
   AlertTriangle,
   ArrowUpFromLine,
@@ -9,7 +9,7 @@ import {
   Loader2,
   X,
 } from "lucide-react";
-import { parse, type Commit } from "./data";
+import { parse, type Commit } from "../../lib/data";
 import { ReviewPreview } from "./ReviewPreview";
 
 export type RemoteEntry = { name: string };

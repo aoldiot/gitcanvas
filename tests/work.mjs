@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mergeLabel, invalidBranch, workFiles } from "../src/workModel.ts";
-import { unifiedRows, parseSideBySide } from "../src/diff.ts";
+import { mergeLabel, invalidBranch, workFiles } from "../src/lib/workModel.ts";
+import { unifiedRows, parseSideBySide } from "../src/lib/diff.ts";
 assert.equal(mergeLabel("main", "feat"), "将 main 合入 feat");
 assert.equal(mergeLabel("feat", "main"), "将 feat 合入 main");
 for (const name of [

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import { GitCompareArrows, X } from "lucide-react";
-import { parse, type Branch, type Commit } from "./data";
-import { each, readRepository } from "./repository";
+import { parse, type Branch, type Commit } from "../../lib/data";
+import { each, readRepository } from "../../lib/repository";
 import { ReviewPreview } from "./ReviewPreview";
 import type { RemoteBranch, RemoteInfo } from "./Remote";
 

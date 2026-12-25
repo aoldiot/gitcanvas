@@ -1,7 +1,7 @@
-import { invalidBranch } from "./workModel";
-import { repositoryName, searchRepositories } from "./repositorySearch";
+import { invalidBranch } from "../../lib/workModel";
+import { repositoryName, searchRepositories } from "../../lib/repositorySearch";
 import { useEffect, useState, useRef, type ReactNode } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import {
   FolderOpen,
   Plus,
@@ -21,7 +21,7 @@ import {
   History,
   Loader2,
 } from "lucide-react";
-import type { Branch, Commit } from "./data";
+import type { Branch, Commit } from "../../lib/data";
 import type { ConflictRequest } from "./ConflictMerge";
 
 type Props = {

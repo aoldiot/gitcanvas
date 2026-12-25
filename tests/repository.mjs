@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { each, repositoryReads } from "../src/repository.ts";
+import { each, repositoryReads } from "../src/lib/repository.ts";
 
 for (const count of [10, 100, 500]) {
   const rows = Array.from({ length: count }, (_, i) => ({
@@ -75,7 +75,7 @@ console.log(
   "Repository priority, bounded concurrency, reuse, cancellation and retry OK",
 );
 
-const { searchRepositories } = await import("../src/repositorySearch.ts");
+const { searchRepositories } = await import("../src/lib/repositorySearch.ts");
 const paths = ["/ips/foo", "/a/I-P-Service", "/a/web-ips", "/b/IPS-agent", "/a/ips", "/b/ips", "C:\\work\\智序工作台"];
 const find = query => searchRepositories(paths, query, path => path);
 assert.deepEqual(find(" Ips "), [paths[4], paths[5], paths[3], paths[2], paths[1]]);

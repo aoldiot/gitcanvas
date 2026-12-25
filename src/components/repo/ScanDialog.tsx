@@ -1,10 +1,10 @@
-import { searchRepositories } from "./repositorySearch";
+import { searchRepositories } from "../../lib/repositorySearch";
 import { useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderSearch, Loader2 } from "lucide-react";
-import { Modal } from "./Actions";
+import { Modal } from "../git/Actions";
 
 type Scan = {
   repositories: { path: string; issue: string | null }[];

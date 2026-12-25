@@ -11,11 +11,11 @@ import {
   Info,
   RefreshCw,
 } from "lucide-react";
-import { restartWhenIdle } from "./gitInvoke";
-import { releaseLines } from "./updateNotes";
-import "./updates.css";
+import { restartWhenIdle } from "../../lib/gitInvoke";
+import { releaseLines } from "../../lib/updateNotes";
+import "../../styles/updates.css";
 
-const logo = new URL("../logo.svg", import.meta.url).href;
+const logo = new URL("../../../logo.svg", import.meta.url).href;
 const prefix = "gitcanvas:update:";
 const read = (key: string) => localStorage.getItem(prefix + key);
 const save = (key: string, value: string) =>

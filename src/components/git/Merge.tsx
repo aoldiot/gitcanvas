@@ -1,8 +1,8 @@
-import { mergeLabel } from "./workModel";
+import { mergeLabel } from "../../lib/workModel";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "./gitInvoke";
+import { invoke } from "../../lib/gitInvoke";
 import { GitMerge, X, AlertTriangle, Loader2 } from "lucide-react";
-import { parse, type Branch, type Commit } from "./data";
+import { parse, type Branch, type Commit } from "../../lib/data";
 import type { ConflictRequest } from "./ConflictMerge";
 import { ReviewPreview } from "./ReviewPreview";
 
