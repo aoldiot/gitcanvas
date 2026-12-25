@@ -2508,28 +2508,35 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   flex: none;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-.canvasToolbar::-webkit-scrollbar {
-  display: none;
+  overflow: visible;
+  min-width: 0;
+  position: relative;
+  z-index: 6;
 }
 .canvasToolbar > i {
-  flex: 1 1 8px;
-  min-width: 4px;
+  flex: 1 1 4px;
+  min-width: 2px;
 }
 .toolbarGroup {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
   flex-wrap: nowrap;
+}
+.toolbarGroup > * {
+  flex-shrink: 0;
+}
+.toolbarGroup > .filterSearchBox {
+  flex: 1 1 120px;
+  min-width: 78px;
+  max-width: 196px;
 }
 .toolbarLabel {
   font-size: 12px;
