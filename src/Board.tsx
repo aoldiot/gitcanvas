@@ -27,7 +27,7 @@ import {
 type Pt = { x: number; y: number };
 type View = Pt & { z: number };
 
-import { layout, pitch, selectedCommits, fitView, type AlignMode } from "./tree";
+import { layout, pitch, headerOffset, selectedCommits, fitView, type AlignMode } from "./tree";
 export default function Board({
   repo,
   visible,
@@ -234,9 +234,6 @@ export default function Board({
         // Skip if this commit (or its exact patch) already exists elsewhere in the lane.
         if (laneOidSets.get(lane)?.has(c.oid)) continue;
         if (cPatch && lanePatchSets.get(lane)?.has(cPatch)) continue;
-        // Avoid overlapping the branch header card.
-        const hy = tree.headers.get(lane) ?? 30;
-        if (y < hy + 72) continue;
         list.push({
           key: `${c.oid}:${targetTip}`,
           lane,
@@ -306,6 +303,17 @@ export default function Board({
     () => ghostCandidates.filter((g) => appliedPairs.has(g.key)),
     [ghostCandidates, appliedPairs],
   );
+  const effectiveHeaders = useMemo(() => {
+    const map = new Map(tree.headers);
+    for (const g of ghostNodes) {
+      const cur = map.get(g.lane);
+      const needed = g.y - headerOffset;
+      if (cur === undefined || needed < cur) {
+        map.set(g.lane, needed);
+      }
+    }
+    return map;
+  }, [tree.headers, ghostNodes]);
   const baseOids = useMemo(
     () => new Set((baseIndex >= 0 ? logs[baseIndex] : undefined)?.map((c) => c.oid) ?? []),
     [baseIndex, logs],
@@ -429,7 +437,7 @@ export default function Board({
     const anchorLane =
       baseIndex >= 0 && order.includes(baseIndex) ? baseIndex : order[0];
     const baseCol = Math.max(0, order.indexOf(anchorLane));
-    const baseHeaderY = tree.headers.get(anchorLane) ?? 32;
+    const baseHeaderY = effectiveHeaders.get(anchorLane) ?? 32;
     const scaledW = tree.width * z;
     const x =
       scaledW <= e.clientWidth - 48
@@ -593,7 +601,7 @@ export default function Board({
     }
     order.forEach((i, k) => {
       const tip = tree.tipNode.get(i);
-      const hy = tree.headers.get(i) ?? 30;
+      const hy = effectiveHeaders.get(i) ?? 30;
       if (tip) link(k * pitch + 18, hy + 56, tip.x, tip.y, i);
     });
     for (const n of tree.nodes.values()) {
@@ -603,7 +611,7 @@ export default function Board({
           link(n.x, n.y, p.x, p.y, j ? p.lane : n.lane, j > 0),
         );
     }
-  }, [ink, tree, rows, order, ghostNodes]);
+  }, [ink, tree, rows, order, ghostNodes, effectiveHeaders]);
   useLayoutEffect(() => {
     if (ink) {
       ink.position.set(v.x, v.y);
@@ -890,7 +898,7 @@ export default function Board({
         {order.map((i, k) => {
           const isBase = rows[i].name === base;
           const st = compare[rows[i].name];
-          const hy = tree.headers.get(i) ?? 30;
+          const hy = effectiveHeaders.get(i) ?? 30;
           const stickyTop = (14 - v.y) / v.z;
           const effectiveTop = Math.max(hy, stickyTop);
           const isSticky = effectiveTop > hy + 2;
@@ -1217,7 +1225,7 @@ export default function Board({
         {miniOpen ? (() => {
           const MW = 240;
           const MH = 156;
-          const headerVals = [...tree.headers.values()];
+          const headerVals = [...effectiveHeaders.values()];
           const minX = -20;
           const maxX = Math.max(tree.width + 40, 260);
           const minY = Math.min(0, ...(headerVals.length ? headerVals : [0])) - 20;
@@ -1285,7 +1293,7 @@ export default function Board({
                 }}
               >
                 {order.map((lane, col) => {
-                  const hy = tree.headers.get(lane) ?? 30;
+                  const hy = effectiveHeaders.get(lane) ?? 30;
                   const colNodes = [...tree.nodes.values()].filter((n) => n.lane === lane);
                   const lastY = colNodes.length
                     ? Math.max(...colNodes.map((n) => n.y))
