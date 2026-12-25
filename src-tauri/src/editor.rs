@@ -303,11 +303,330 @@ pub async fn search_repo_files(
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameLine {
+    pub line: usize,
+    pub oid: String,
+    pub author: String,
+    pub author_time: i64,
+    pub summary: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalEditor {
+    pub id: String,
+    pub name: String,
+}
+
+fn parse_blame_porcelain(raw: &str) -> Vec<BlameLine> {
+    let mut out = Vec::new();
+    let mut commit_meta: std::collections::HashMap<String, (String, i64, String)> =
+        std::collections::HashMap::new();
+    let mut cur_oid = String::new();
+    let mut cur_line: usize = 0;
+    let mut cur_author = String::new();
+    let mut cur_time: i64 = 0;
+    let mut cur_summary = String::new();
+    let mut in_block = false;
+
+    for raw_line in raw.lines() {
+        if let Some(_content) = raw_line.strip_prefix('\t') {
+            if in_block && cur_line > 0 {
+                let is_uncommitted = cur_oid.bytes().all(|b| b == b'0');
+                if !cur_author.is_empty() {
+                    commit_meta.insert(
+                        cur_oid.clone(),
+                        (cur_author.clone(), cur_time, cur_summary.clone()),
+                    );
+                }
+                let (author, author_time, summary) = if is_uncommitted {
+                    ("未提交".to_owned(), 0, "工作区未提交的更改".to_owned())
+                } else if let Some(meta) = commit_meta.get(&cur_oid) {
+                    meta.clone()
+                } else {
+                    (cur_author.clone(), cur_time, cur_summary.clone())
+                };
+                out.push(BlameLine {
+                    line: cur_line,
+                    oid: if is_uncommitted { String::new() } else { cur_oid.clone() },
+                    author,
+                    author_time,
+                    summary,
+                });
+            }
+            in_block = false;
+            cur_author.clear();
+            cur_summary.clear();
+            cur_time = 0;
+            continue;
+        }
+
+        if !in_block {
+            let mut parts = raw_line.split_whitespace();
+            if let (Some(oid), Some(_orig), Some(final_ln)) =
+                (parts.next(), parts.next(), parts.next())
+            {
+                if matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    cur_oid = oid.to_owned();
+                    cur_line = final_ln.parse().unwrap_or(0);
+                    in_block = true;
+                }
+            }
+            continue;
+        }
+
+        if let Some(v) = raw_line.strip_prefix("author ") {
+            cur_author = v.trim().to_owned();
+        } else if let Some(v) = raw_line.strip_prefix("author-time ") {
+            cur_time = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = raw_line.strip_prefix("summary ") {
+            cur_summary = v.trim().to_owned();
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn git_blame_file(path: String, rel_path: String) -> Result<Vec<BlameLine>, String> {
+    run_blocking(move || {
+        let rel = normalize_rel_path(&rel_path)?;
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            return Ok(Vec::new());
+        }
+        match git(&path, &["blame", "--line-porcelain", "--", &rel_str]) {
+            Ok(out) => Ok(parse_blame_porcelain(&out)),
+            Err(_) => Ok(Vec::new()),
+        }
+    })
+    .await
+}
+
+struct EditorSpec {
+    id: &'static str,
+    name: &'static str,
+    cli: &'static str,
+    macos_apps: &'static [&'static str],
+    supports_goto: bool,
+}
+
+const EDITOR_SPECS: &[EditorSpec] = &[
+    EditorSpec {
+        id: "cursor",
+        name: "Cursor",
+        cli: "cursor",
+        macos_apps: &["Cursor"],
+        supports_goto: true,
+    },
+    EditorSpec {
+        id: "vscode",
+        name: "VS Code",
+        cli: "code",
+        macos_apps: &["Visual Studio Code"],
+        supports_goto: true,
+    },
+    EditorSpec {
+        id: "vscode-insiders",
+        name: "VS Code Insiders",
+        cli: "code-insiders",
+        macos_apps: &["Visual Studio Code - Insiders"],
+        supports_goto: true,
+    },
+    EditorSpec {
+        id: "trae",
+        name: "Trae",
+        cli: "trae",
+        macos_apps: &["Trae"],
+        supports_goto: true,
+    },
+    EditorSpec {
+        id: "windsurf",
+        name: "Windsurf",
+        cli: "windsurf",
+        macos_apps: &["Windsurf"],
+        supports_goto: true,
+    },
+    EditorSpec {
+        id: "zed",
+        name: "Zed",
+        cli: "zed",
+        macos_apps: &["Zed"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "idea",
+        name: "IntelliJ IDEA",
+        cli: "idea",
+        macos_apps: &["IntelliJ IDEA", "IntelliJ IDEA CE", "IntelliJ IDEA Ultimate"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "webstorm",
+        name: "WebStorm",
+        cli: "webstorm",
+        macos_apps: &["WebStorm"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "pycharm",
+        name: "PyCharm",
+        cli: "pycharm",
+        macos_apps: &["PyCharm", "PyCharm CE"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "goland",
+        name: "GoLand",
+        cli: "goland",
+        macos_apps: &["GoLand"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "rustrover",
+        name: "RustRover",
+        cli: "rustrover",
+        macos_apps: &["RustRover"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "sublime",
+        name: "Sublime Text",
+        cli: "subl",
+        macos_apps: &["Sublime Text"],
+        supports_goto: false,
+    },
+    EditorSpec {
+        id: "xcode",
+        name: "Xcode",
+        cli: "xed",
+        macos_apps: &["Xcode"],
+        supports_goto: false,
+    },
+];
+
+fn cli_exists(bin: &str) -> bool {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let full = dir.join(bin);
+            if full.is_file() {
+                return true;
+            }
+            #[cfg(target_os = "windows")]
+            {
+                if dir.join(format!("{bin}.exe")).is_file()
+                    || dir.join(format!("{bin}.cmd")).is_file()
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for dir in ["/usr/local/bin", "/opt/homebrew/bin"] {
+            if Path::new(dir).join(bin).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn find_macos_app(spec: &EditorSpec) -> Option<&'static str> {
+    let home = std::env::var("HOME").ok();
+    for app in spec.macos_apps {
+        if Path::new(&format!("/Applications/{app}.app")).exists() {
+            return Some(*app);
+        }
+        if let Some(ref h) = home {
+            if Path::new(&format!("{h}/Applications/{app}.app")).exists() {
+                return Some(*app);
+            }
+        }
+    }
+    None
+}
+
+fn spec_available(spec: &EditorSpec) -> bool {
+    if cli_exists(spec.cli) {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if find_macos_app(spec).is_some() {
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+pub async fn detect_external_editors() -> Result<Vec<ExternalEditor>, String> {
+    run_blocking(|| {
+        let mut found = Vec::new();
+        for spec in EDITOR_SPECS {
+            if spec_available(spec) {
+                found.push(ExternalEditor {
+                    id: spec.id.to_owned(),
+                    name: spec.name.to_owned(),
+                });
+            }
+        }
+        Ok(found)
+    })
+    .await
+}
+
+fn launch_spec(
+    spec: &EditorSpec,
+    path: &str,
+    target_file: Option<&PathBuf>,
+    line: Option<usize>,
+) -> bool {
+    let goto_arg = target_file.map(|f| match line {
+        Some(l) if l > 0 => format!("{}:{}", f.to_string_lossy(), l),
+        _ => f.to_string_lossy().into_owned(),
+    });
+
+    if cli_exists(spec.cli) {
+        let mut cmd = Command::new(spec.cli);
+        if spec.supports_goto {
+            cmd.arg(path);
+            if let Some(ref g) = goto_arg {
+                cmd.arg("-g").arg(g);
+            }
+        } else if let Some(f) = target_file {
+            cmd.arg(f);
+        } else {
+            cmd.arg(path);
+        }
+        if cmd.spawn().is_ok() {
+            return true;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Some(app) = find_macos_app(spec) {
+        let mut cmd = Command::new("open");
+        cmd.arg("-a").arg(app).arg(path);
+        if let Some(f) = target_file {
+            cmd.arg(f);
+        }
+        if cmd.spawn().is_ok() {
+            return true;
+        }
+    }
+
+    false
+}
+
 #[tauri::command]
 pub fn open_in_external_editor(
     path: String,
     rel_path: Option<String>,
     line: Option<usize>,
+    editor_id: Option<String>,
 ) -> Result<String, String> {
     let target_file = match rel_path {
         Some(ref rel) if !rel.trim().is_empty() => {
@@ -317,58 +636,22 @@ pub fn open_in_external_editor(
         _ => None,
     };
 
-    let goto_arg = target_file.as_ref().map(|f| match line {
-        Some(l) if l > 0 => format!("{}:{}", f.to_string_lossy(), l),
-        _ => f.to_string_lossy().into_owned(),
-    });
-
-    let cli_candidates: &[(&str, &str)] = &[
-        ("cursor", "Cursor"),
-        ("code", "VS Code"),
-        ("zed", "Zed"),
-        ("idea", "IntelliJ IDEA"),
-    ];
-
-    for (bin, label) in cli_candidates {
-        let mut cmd = Command::new(bin);
-        if *bin == "code" || *bin == "cursor" {
-            cmd.arg(&path);
-            if let Some(ref g) = goto_arg {
-                cmd.arg("-g").arg(g);
+    if let Some(ref id) = editor_id {
+        if let Some(spec) = EDITOR_SPECS.iter().find(|s| s.id == id.as_str()) {
+            if launch_spec(spec, &path, target_file.as_ref(), line) {
+                return Ok(spec.name.to_owned());
             }
-        } else if let Some(ref f) = target_file {
-            cmd.arg(f);
-        } else {
-            cmd.arg(&path);
-        }
-        if cmd.spawn().is_ok() {
-            return Ok((*label).to_owned());
+            return Err(format!("无法启动 {}", spec.name));
         }
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        let app_candidates = [
-            ("Cursor", "Cursor"),
-            ("Visual Studio Code", "VS Code"),
-            ("Zed", "Zed"),
-        ];
-        for (app, label) in app_candidates {
-            let app_path = format!("/Applications/{app}.app");
-            if Path::new(&app_path).exists() {
-                let mut cmd = Command::new("open");
-                cmd.arg("-a").arg(app).arg(&path);
-                if let Some(ref f) = target_file {
-                    cmd.arg(f);
-                }
-                if cmd.spawn().is_ok() {
-                    return Ok(label.to_owned());
-                }
-            }
+    for spec in EDITOR_SPECS {
+        if launch_spec(spec, &path, target_file.as_ref(), line) {
+            return Ok(spec.name.to_owned());
         }
     }
 
-    Err("未检测到本地代码编辑器（Cursor / VS Code / Zed / IDEA），请先安装或配置命令行工具。".into())
+    Err("未检测到本地代码编辑器，请先安装常用 IDE 或编辑器。".into())
 }
 
 #[cfg(test)]
@@ -420,5 +703,34 @@ mod tests {
         assert_eq!(read_back, "console.log(42);\n");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_git_blame_porcelain() {
+        let sample = "\
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 1 2
+author aoldiot
+author-mail <a@example.com>
+author-time 1700000000
+summary feat: init
+filename README.md
+\tline one
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2 2
+\tline two
+0000000000000000000000000000000000000000 3 3 1
+author Not Committed Yet
+author-time 1700000100
+summary Version of README.md from the index
+filename README.md
+\tline three
+";
+        let rows = parse_blame_porcelain(sample);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].author, "aoldiot");
+        assert_eq!(rows[0].summary, "feat: init");
+        assert_eq!(rows[1].author, "aoldiot");
+        assert_eq!(rows[1].line, 2);
+        assert_eq!(rows[2].author, "未提交");
+        assert!(rows[2].oid.is_empty());
     }
 }

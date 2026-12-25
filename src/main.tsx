@@ -1858,7 +1858,7 @@ function App() {
                 }}
               >
                 <Code2 size={16} />
-                <span>代码编辑 (IDE)</span>
+                <span>代码编辑</span>
               </button>
               <h4>
                 本地分支 <i />

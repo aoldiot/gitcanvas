@@ -161,7 +161,7 @@ header {
 .headerRight > button {
   color: var(--muted);
 }
-.mac {
+header.mac {
   padding-left: 86px;
 }
 header > button:not(.repo),
@@ -3881,7 +3881,7 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   bottom: 52px;
   z-index: 4;
 }
-.minimap {
+.minimapWrap .minimap {
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -4585,21 +4585,74 @@ dialog.stDiffDialog::backdrop {
 }
 .ideTopActions {
   flex: none;
+  position: relative;
   display: flex;
   align-items: center;
 }
-.ideTopActions button {
+.ideTopActions > button {
   height: 26px;
-  padding: 0 9px;
+  padding: 0 8px;
   font-size: 12px;
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel);
+  gap: 5px;
 }
-.ideTopActions button:hover {
+.ideTopActions > button:hover,
+.ideTopActions > button.open {
   color: var(--text);
   border-color: var(--border);
+  background: var(--soft);
+}
+.ideExtDropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  z-index: 50;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px var(--shade);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ideExtHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 3px;
+}
+.ideExtHead button {
+  padding: 3px;
+  color: var(--muted);
+}
+.ideExtEmpty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.ideExtItem {
+  width: 100%;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.ideExtItem.preferred {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-weight: 500;
 }
 .ideActionBar {
   height: 34px;
@@ -4650,6 +4703,55 @@ dialog.stDiffDialog::backdrop {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent);
 }
+.ideSplitBody {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.ideSplitPane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ideSplitHeader {
+  height: 30px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.ideSplitSelect {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ideSplitSaveBtn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  gap: 3px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 4px;
+}
+.ideSplitCloseBtn {
+  padding: 3px;
+  color: var(--muted);
+}
 .ideEditorBody {
   flex: 1;
   min-width: 0;
@@ -4658,8 +4760,70 @@ dialog.stDiffDialog::backdrop {
   overflow: hidden;
   user-select: text;
 }
-.ideMonacoHost {
+.ideMonacoShell {
   width: 100%;
+  height: 100%;
+  display: flex;
+  overflow: hidden;
+}
+.ideBlameGutter {
+  flex: none;
+  width: 146px;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  user-select: none;
+  font-size: 11.5px;
+  position: relative;
+}
+.ideBlameLoading {
+  padding: 12px 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.ideBlameTrack {
+  will-change: transform;
+}
+.ideBlameRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  cursor: pointer;
+  color: var(--muted);
+  background: color-mix(in srgb, hsl(var(--bh, 215), 55%, 52%) 7%, transparent);
+  transition: background-color 0.08s;
+}
+.ideBlameRow:hover {
+  background: color-mix(in srgb, hsl(var(--bh, 215), 65%, 52%) 18%, transparent);
+  color: var(--text);
+}
+.ideBlameRow.sameCommit {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
+}
+.ideBlameRow.activeLine {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text);
+  font-weight: 600;
+}
+.ideBlameDate {
+  flex: none;
+  width: 44px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.ideBlameAuthor {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ideMonacoHost {
+  flex: 1;
+  min-width: 0;
   height: 100%;
 }
 .ideStatusBar {

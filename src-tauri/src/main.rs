@@ -360,6 +360,8 @@ fn main() {
             editor::rename_repo_entry,
             editor::delete_repo_entry,
             editor::search_repo_files,
+            editor::git_blame_file,
+            editor::detect_external_editors,
             editor::open_in_external_editor
         ])
         .run(tauri::generate_context!())

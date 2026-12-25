@@ -21,6 +21,18 @@ export function ensureMonacoSetup() {
     },
   };
 
+  const tsLang =
+    (monaco as unknown as { typescript?: { typescriptDefaults?: { setDiagnosticsOptions: (o: object) => void }; javascriptDefaults?: { setDiagnosticsOptions: (o: object) => void } } }).typescript ??
+    (monaco.languages as unknown as { typescript?: { typescriptDefaults?: { setDiagnosticsOptions: (o: object) => void }; javascriptDefaults?: { setDiagnosticsOptions: (o: object) => void } } }).typescript;
+  tsLang?.typescriptDefaults?.setDiagnosticsOptions({
+    noSemanticValidation: true,
+    noSyntaxValidation: false,
+  });
+  tsLang?.javascriptDefaults?.setDiagnosticsOptions({
+    noSemanticValidation: true,
+    noSyntaxValidation: false,
+  });
+
   monaco.editor.defineTheme("gitcanvas-light", {
     base: "vs",
     inherit: true,
