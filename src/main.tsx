@@ -1777,19 +1777,20 @@ function App() {
             }}
           >
             <svg
+              width="24"
+              height="24"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
             >
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <path d="M12.5 3c-1.4 3.5-1.6 6.6-.4 9H10.5c0 3 .7 6 1.8 9" />
-              <path d="M8.5 8.5v1" />
-              <path d="M15.5 8.5v1" />
-              <path d="M8 15c2.2 1.6 5.8 1.6 8 0" />
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <path d="M12.5 3C11.1 6.8 11 10.2 12 12.2H10.3C10.3 15.2 11 18.2 12.2 21" />
+              <path d="M8.2 8.2v1.8" />
+              <path d="M15.8 8.2v1.8" />
+              <path d="M7.6 15.2c2.5 1.9 6.3 1.9 8.8 0" />
             </svg>
           </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
