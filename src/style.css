@@ -613,6 +613,9 @@ p {
   line-height: 17px;
   border-radius: 7px;
   flex: 1;
+  background: color-mix(in srgb, var(--c) 11%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--c) 42%, transparent);
+  transition: background 0.14s ease, border-color 0.14s ease;
 }
 .commit code {
   display: block;
@@ -624,7 +627,8 @@ p {
   background: none;
 }
 .commit:hover > span {
-  background: var(--soft);
+  background: color-mix(in srgb, var(--c) 17%, var(--card));
+  border-color: color-mix(in srgb, var(--c) 65%, transparent);
 }
 .commit.active b {
   background: var(--c);
@@ -632,7 +636,8 @@ p {
   outline-offset: 3px;
 }
 .commit.active > span {
-  background: color-mix(in srgb, var(--c) 14%, var(--bg));
+  background: color-mix(in srgb, var(--c) 22%, var(--card));
+  border: 1.5px solid var(--c);
   color: var(--text);
 }
 .commit.active code {
@@ -1027,12 +1032,24 @@ button:disabled {
   opacity: 1;
 }
 .commit.extraCommit > span {
-  background: color-mix(in srgb, #1eb980 10%, var(--card));
-  border: 1px solid color-mix(in srgb, #1eb980 35%, transparent);
+  background: color-mix(in srgb, var(--c) 15%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--c) 62%, transparent);
 }
 .commit.missingCommit > span {
-  background: color-mix(in srgb, #e99045 11%, var(--card));
-  border: 1px dashed color-mix(in srgb, #e99045 55%, transparent);
+  background: color-mix(in srgb, var(--c) 15%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--c) 62%, transparent);
+}
+.commit.appliedCommit > span {
+  background: color-mix(in srgb, var(--c) 5%, var(--card));
+  border: 1px dashed color-mix(in srgb, var(--c) 52%, transparent);
+}
+.commit.appliedCommit:hover > span {
+  background: color-mix(in srgb, var(--c) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--c) 72%, transparent);
+}
+.commit.appliedCommit.active > span {
+  background: color-mix(in srgb, var(--c) 14%, var(--card));
+  border: 1.5px dashed var(--c);
 }
 .commit code {
   display: flex;
@@ -2451,6 +2468,16 @@ button:disabled {
   background: light-dark(#e0f2fe, #13344d);
   color: light-dark(#0369a1, #7dd3fc);
   font-weight: 600;
+}
+.commitTag.applied {
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  color: color-mix(in srgb, var(--c) 88%, var(--text));
+  font-weight: 500;
+}
+.badge.applied {
+  background: light-dark(#f1f5f9, #272c38);
+  color: light-dark(#475569, #94a3b8);
+  font-weight: 500;
 }
 .commit.filterDim {
   opacity: 0.2 !important;

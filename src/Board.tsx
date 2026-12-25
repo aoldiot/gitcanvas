@@ -169,6 +169,10 @@ export default function Board({
     () => new Set(diff?.missing.map((c) => c.oid) ?? []),
     [diff],
   );
+  const appliedOids = useMemo(
+    () => new Set(diff?.applied ?? []),
+    [diff],
+  );
   const baseOids = useMemo(
     () => new Set((baseIndex >= 0 ? logs[baseIndex] : undefined)?.map((c) => c.oid) ?? []),
     [baseIndex, logs],
@@ -832,6 +836,7 @@ export default function Board({
           const isPatch = isAligned && patchMatches.has(c.oid);
           const isExtra = lane===selected && selected!==baseIndex && extraOids.has(c.oid);
           const isMissing = lane===baseIndex && selected!==baseIndex && missingOids.has(c.oid);
+          const isApplied = (isExtra || isMissing) && appliedOids.has(c.oid);
           const isShared = !isExtra && !isMissing && (isAligned || (lane!==baseIndex && baseOids.has(c.oid)));
           return (
             <button
@@ -848,13 +853,15 @@ export default function Board({
                 c.title +
                 " · " +
                 c.author +
-                (isAligned
-                  ? isPatch ? " · 等价补丁，提交 ID 不同，仍计入独有历史" : " · 相同提交 ID"
-                  : isExtra
-                    ? " · 相对 " + base + " 多出的提交"
-                    : isMissing
-                      ? " · " + rows[selected]?.name + " 缺少此提交"
-                      : "") +
+                (isApplied
+                  ? " · 代码改动已存在于 " + (isExtra ? base : rows[selected]?.name) + "，无需重复合并"
+                  : isAligned
+                    ? isPatch ? " · 等价补丁，提交 ID 不同，仍计入独有历史" : " · 相同提交 ID"
+                    : isExtra
+                      ? " · 相对 " + base + " 多出的提交"
+                      : isMissing
+                        ? " · " + rows[selected]?.name + " 缺少此提交"
+                        : "") +
                 " · 拖到分支挑选，拖到底部回滚"
               }
               className={
@@ -862,8 +869,9 @@ export default function Board({
                 (introduced.has(c.oid) ? "introduced " : "") +
                 (pickedIds.has(id) ? "picked " : "") +
                 (isAligned ? "alignedCommit " : "") +
-                (isExtra ? "extraCommit " : "") +
-                (isMissing ? "missingCommit " : "") +
+                (isApplied ? "appliedCommit " : "") +
+                (isExtra && !isApplied ? "extraCommit " : "") +
+                (isMissing && !isApplied ? "missingCommit " : "") +
                 (isShared ? "sharedCommit " : "") +
                 (linking?.restorePoint?.oid === c.oid ? "rollbackTarget " : "") +
                 (active === c.oid ? "active" : "")
@@ -901,8 +909,9 @@ export default function Board({
                   <span className="authorTag">{c.author}</span>
                   <span className="commitHash">{c.oid.slice(0, 7)}</span>
                   {unpushed?.has(c.oid) && <i className="commitTag unpushed">待推送</i>}
-                  {isExtra && !isAligned && <i className="commitTag extra">多出</i>}
-                  {isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
+                  {isApplied && <i className="commitTag applied">已含改动</i>}
+                  {!isApplied && isExtra && !isAligned && <i className="commitTag extra">多出</i>}
+                  {!isApplied && isMissing && !isAligned && <i className="commitTag missing">缺少</i>}
                 </code>
                 <time className="commitTime">
                   {new Date(c.time * 1000).toLocaleString("sv-SE").slice(0, 16)}

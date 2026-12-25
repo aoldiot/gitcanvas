@@ -982,7 +982,7 @@ function App() {
         ahead: 0,
         behind: 0,
         extra: [],
-        missing: [], files:0, equivalent:[],
+        missing: [], files:0, equivalent:[], applied: [],
       });
       return;
     }
@@ -994,14 +994,14 @@ function App() {
       behind: number;
       extra: string;
       missing: string;
-      files:number; equivalent:string[]|null; tips:[string,string];
+      files:number; equivalent:string[]|null; applied?:string[]; tips:[string,string];
     }>("branch_diff", { path: repo, base, target: current.name })
       .then((res) => {
         if (!live) return;
         if (res.tips[0] !== rows.find(r=>r.name===base)?.oid || res.tips[1] !== current.oid)
           throw Error("分支已移动，请刷新仓库后重新对比");
         setDiff({
-          files:res.files, equivalent:res.equivalent,
+          files:res.files, equivalent:res.equivalent, applied:res.applied ?? [],
           base: res.base,
           target: res.target,
           ahead: res.ahead,
@@ -1319,6 +1319,10 @@ function App() {
                   .filter((idx) => idx >= 0 && idx !== baseIdx),
               ];
               setOrder(next.length ? next : [selected]);
+              const other = next.find((idx) => idx !== baseIdx);
+              if (other !== undefined && (selected === baseIdx || !next.includes(selected))) {
+                pick(other, 0);
+              }
               locate((f) => f + 1);
             }}
             title="在画布中选择要与基准分支并排对比的其他分支"
@@ -2076,7 +2080,7 @@ function App() {
                                 className="diffCommit"
                                 onClick={() => showComparedCommit(selected, item)}
                               >
-                                <span>{diff.equivalent?.includes(item.oid) && <small className="badge base">补丁等价</small>} {item.title}</span>
+                                <span>{diff.equivalent?.includes(item.oid) ? <small className="badge base">补丁等价</small> : diff.applied?.includes(item.oid) ? <small className="badge applied">已含改动</small> : null} {item.title}</span>
                                 <footer>
                                   <code>{item.oid.slice(0, 7)}</code> ·{" "}
                                   {item.author} · {ago(item.time)}
@@ -2121,7 +2125,7 @@ function App() {
                                 className="diffCommit"
                                 onClick={() => showComparedCommit(rows.findIndex(r => r.name === base), item)}
                               >
-                                <span>{diff.equivalent?.includes(item.oid) && <small className="badge base">补丁等价</small>} {item.title}</span>
+                                <span>{diff.equivalent?.includes(item.oid) ? <small className="badge base">补丁等价</small> : diff.applied?.includes(item.oid) ? <small className="badge applied">已含改动</small> : null} {item.title}</span>
                                 <footer>
                                   <code>{item.oid.slice(0, 7)}</code> ·{" "}
                                   {item.author} · {ago(item.time)}

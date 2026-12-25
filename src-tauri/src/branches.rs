@@ -26,6 +26,7 @@ pub struct BranchDiff {
     pub missing: String,
     pub files: usize,
     pub equivalent: Option<Vec<String>>,
+    pub applied: Vec<String>,
     pub tips: [String; 2],
 }
 
@@ -149,9 +150,18 @@ pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff,
                 .collect()
         })
     };
+    let applied = detect_applied_commits(
+        p,
+        &base_ref,
+        &target_ref,
+        &extra,
+        &missing,
+        equivalent.as_deref(),
+    );
     Ok(BranchDiff {
         files,
         equivalent,
+        applied,
         tips: [base_ref, target_ref],
         base: base.to_owned(),
         target: target.to_owned(),
@@ -160,6 +170,292 @@ pub(crate) fn diff_pair(p: &str, base: &str, target: &str) -> Result<BranchDiff,
         extra,
         missing,
     })
+}
+
+struct TempGuard(std::path::PathBuf);
+impl Drop for TempGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_git_with_temp_odb(
+    p: &str,
+    odb: &std::path::Path,
+    alt_objects: &std::path::Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OBJECT_DIRECTORY", odb)
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alt_objects)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(input).map_err(|e| e.to_string())?;
+    }
+    child.wait_with_output().map_err(|e| e.to_string())
+}
+
+/// Detect commits in `extra` (vs `base_ref`) and `missing` (vs `target_ref`) whose changes are
+/// already fully present in the destination branch (i.e. three-way cherry-pick produces no tree diff).
+fn detect_applied_commits(
+    p: &str,
+    base_ref: &str,
+    target_ref: &str,
+    extra: &str,
+    missing: &str,
+    equivalent: Option<&[String]>,
+) -> Vec<String> {
+    let mut applied = std::collections::HashSet::<String>::new();
+    if let Some(eq) = equivalent {
+        for id in eq {
+            applied.insert(id.clone());
+        }
+    }
+
+    let parse_items = |raw: &str, dest_ref: &str| -> Vec<(String, Option<String>, String)> {
+        raw.lines()
+            .filter(|l| !l.is_empty())
+            .filter_map(|line| {
+                let mut cols = line.split('\0');
+                let oid = cols.next()?.to_owned();
+                let _title = cols.next()?;
+                let _author = cols.next()?;
+                let _time = cols.next()?;
+                let parents = cols.next().unwrap_or("");
+                let first_parent = parents.split_whitespace().next().map(|s| s.to_owned());
+                Some((oid, first_parent, dest_ref.to_owned()))
+            })
+            .collect()
+    };
+
+    let mut candidates = Vec::new();
+    candidates.extend(parse_items(extra, base_ref));
+    candidates.extend(parse_items(missing, target_ref));
+    candidates.retain(|(oid, _, _)| !applied.contains(oid));
+
+    if candidates.is_empty() {
+        return applied.into_iter().collect();
+    }
+
+    let _ = detect_applied_inner(p, base_ref, target_ref, &candidates, &mut applied);
+    applied.into_iter().collect()
+}
+
+fn detect_applied_inner(
+    p: &str,
+    base_ref: &str,
+    target_ref: &str,
+    candidates: &[(String, Option<String>, String)],
+    applied: &mut std::collections::HashSet<String>,
+) -> Result<(), String> {
+    // Resolve all needed tree OIDs in a single `git rev-parse` call.
+    let mut rev_keys = Vec::<String>::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut push_key = |id: &str| {
+        if seen.insert(id.to_owned()) {
+            rev_keys.push(id.to_owned());
+        }
+    };
+    push_key(base_ref);
+    push_key(target_ref);
+    for (oid, parent, _) in candidates {
+        push_key(oid);
+        if let Some(par) = parent {
+            push_key(par);
+        }
+    }
+
+    let mut rev_args = vec!["rev-parse".to_owned()];
+    for k in &rev_keys {
+        rev_args.push(format!("{k}^{{tree}}"));
+    }
+    let rev_arg_refs: Vec<&str> = rev_args.iter().map(|s| s.as_str()).collect();
+    let rev_out = git(p, &rev_arg_refs)?;
+    let tree_lines: Vec<&str> = rev_out.lines().collect();
+    if tree_lines.len() != rev_keys.len() {
+        return Err("rev-parse tree count mismatch".into());
+    }
+    let mut tree_map = std::collections::HashMap::<String, String>::new();
+    for (k, t) in rev_keys.into_iter().zip(tree_lines) {
+        tree_map.insert(k, t.trim().to_owned());
+    }
+
+    // Prepare an isolated temporary object directory so `.git/objects` stays untouched.
+    let common = git(p, &["rev-parse", "--git-common-dir"])?;
+    let common_raw = common.trim_end_matches(['\r', '\n']);
+    let root = git(p, &["rev-parse", "--show-toplevel"])?;
+    let root_path = std::path::Path::new(root.trim_end_matches(['\r', '\n']));
+    let common_dir = if std::path::Path::new(common_raw).is_absolute() {
+        std::path::PathBuf::from(common_raw)
+    } else {
+        root_path.join(common_raw)
+    };
+    let real_objects = common_dir.join("objects");
+
+    let scratch = crate::conflict::scratch()?;
+    let _guard = TempGuard(scratch.clone());
+    let odb_dir = scratch.join("odb");
+    let commits_dir = scratch.join("commits");
+    std::fs::create_dir_all(&odb_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&commits_dir).map_err(|e| e.to_string())?;
+
+    let mut empty_root_commit: Option<String> = None;
+    let is_shallow = candidates.iter().any(|(_, par, _)| par.is_none())
+        && git(p, &["rev-parse", "--is-shallow-repository"])
+            .map(|s| s.trim() == "true")
+            .unwrap_or(false);
+
+    // Build virtual ours/theirs commit files for batch hashing.
+    let mut file_paths = String::new();
+    let mut jobs = Vec::<(String, String)>::new(); // (candidate_oid, expected_dest_tree)
+
+    for (idx, (oid, parent, dest_ref)) in candidates.iter().enumerate() {
+        let Some(c_tree) = tree_map.get(oid) else {
+            continue;
+        };
+        let Some(dest_tree) = tree_map.get(dest_ref) else {
+            continue;
+        };
+
+        let base_parent = match parent {
+            Some(par) => {
+                if tree_map.get(par) == Some(c_tree) {
+                    // Commit itself introduces no tree diff.
+                    applied.insert(oid.clone());
+                    continue;
+                }
+                par.clone()
+            }
+            None => {
+                if is_shallow {
+                    continue;
+                }
+                if empty_root_commit.is_none() {
+                    let mktree = run_git_with_temp_odb(p, &odb_dir, &real_objects, &["mktree"], b"")?;
+                    if !mktree.status.success() {
+                        continue;
+                    }
+                    let empty_tree = String::from_utf8_lossy(&mktree.stdout).trim().to_owned();
+                    let root_body = format!(
+                        "tree {empty_tree}\nauthor GitCanvas <preview@localhost> 0 +0000\ncommitter GitCanvas <preview@localhost> 0 +0000\n\nroot\n"
+                    );
+                    let root_out = run_git_with_temp_odb(
+                        p,
+                        &odb_dir,
+                        &real_objects,
+                        &["hash-object", "-t", "commit", "-w", "--stdin"],
+                        root_body.as_bytes(),
+                    )?;
+                    if !root_out.status.success() {
+                        continue;
+                    }
+                    empty_root_commit =
+                        Some(String::from_utf8_lossy(&root_out.stdout).trim().to_owned());
+                }
+                match &empty_root_commit {
+                    Some(rc) => rc.clone(),
+                    None => continue,
+                }
+            }
+        };
+
+        let ours_path = commits_dir.join(format!("o_{idx}"));
+        let theirs_path = commits_dir.join(format!("t_{idx}"));
+        let ours_body = format!(
+            "tree {dest_tree}\nparent {base_parent}\nauthor GitCanvas <preview@localhost> 0 +0000\ncommitter GitCanvas <preview@localhost> 0 +0000\n\np\n"
+        );
+        let theirs_body = format!(
+            "tree {c_tree}\nparent {base_parent}\nauthor GitCanvas <preview@localhost> 0 +0000\ncommitter GitCanvas <preview@localhost> 0 +0000\n\np\n"
+        );
+        std::fs::write(&ours_path, ours_body).map_err(|e| e.to_string())?;
+        std::fs::write(&theirs_path, theirs_body).map_err(|e| e.to_string())?;
+        file_paths.push_str(&ours_path.to_string_lossy());
+        file_paths.push('\n');
+        file_paths.push_str(&theirs_path.to_string_lossy());
+        file_paths.push('\n');
+        jobs.push((oid.clone(), dest_tree.clone()));
+    }
+
+    if jobs.is_empty() {
+        return Ok(());
+    }
+
+    let hash_out = run_git_with_temp_odb(
+        p,
+        &odb_dir,
+        &real_objects,
+        &["hash-object", "-t", "commit", "-w", "--stdin-paths"],
+        file_paths.as_bytes(),
+    )?;
+    if !hash_out.status.success() {
+        return Err(String::from_utf8_lossy(&hash_out.stderr).into_owned());
+    }
+    let hashed_text = String::from_utf8_lossy(&hash_out.stdout);
+    let hashed_oids: Vec<&str> = hashed_text.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    if hashed_oids.len() != jobs.len() * 2 {
+        return Err("hash-object oid count mismatch".into());
+    }
+
+    let mut merge_input = String::new();
+    for pair in hashed_oids.chunks_exact(2) {
+        merge_input.push_str(pair[0]);
+        merge_input.push(' ');
+        merge_input.push_str(pair[1]);
+        merge_input.push('\n');
+    }
+
+    let merge_out = run_git_with_temp_odb(
+        p,
+        &odb_dir,
+        &real_objects,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            "--name-only",
+            "-z",
+            "--stdin",
+        ],
+        merge_input.as_bytes(),
+    )?;
+    if !merge_out.status.success() {
+        return Err(String::from_utf8_lossy(&merge_out.stderr).into_owned());
+    }
+
+    // Each record in `git merge-tree --write-tree --no-messages --name-only -z --stdin` is:
+    //   <status>\0<tree-oid>\0[<conflict-file>\0...]\0
+    let parts: Vec<&[u8]> = merge_out.stdout.split(|b| *b == 0).collect();
+    let mut pos = 0usize;
+    for (oid, dest_tree) in &jobs {
+        if pos + 1 >= parts.len() {
+            break;
+        }
+        let status = parts[pos];
+        let merged_tree = parts[pos + 1];
+        pos += 2;
+        // Skip any conflicted filenames until the empty record terminator.
+        while pos < parts.len() && !parts[pos].is_empty() {
+            pos += 1;
+        }
+        if pos < parts.len() && parts[pos].is_empty() {
+            pos += 1;
+        }
+        if status == b"1" && merged_tree == dest_tree.as_bytes() {
+            applied.insert(oid.clone());
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -590,6 +886,65 @@ mod tests {
         run(p, BranchOp::DeleteWithWorktree, "feat-broken", &oid2, "", &oid2).unwrap();
         assert!(wt2.exists()); // unrelated directory must not be deleted
         assert!(git(p, &["show-ref", "--verify", "--quiet", "refs/heads/feat-broken"]).is_err());
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn branch_diff_detects_already_applied_squash_commits() {
+        let root = crate::conflict::scratch().unwrap();
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let p = repo.to_str().unwrap();
+        git(p, &["init", "-q", "-b", "main"]).unwrap();
+        git(p, &["config", "user.name", "Tester"]).unwrap();
+        git(p, &["config", "user.email", "t@example.com"]).unwrap();
+
+        fs::write(repo.join("a.txt"), "base-a\n").unwrap();
+        fs::write(repo.join("b.txt"), "base-b\n").unwrap();
+        git(p, &["add", "."]).unwrap();
+        git(p, &["commit", "-m", "init"]).unwrap();
+
+        git(p, &["branch", "uat"]).unwrap();
+
+        // main: two separate commits modifying a.txt and b.txt
+        fs::write(repo.join("a.txt"), "v2-a\n").unwrap();
+        git(p, &["add", "a.txt"]).unwrap();
+        git(p, &["commit", "-m", "main change a"]).unwrap();
+        let main_a = git(p, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        fs::write(repo.join("b.txt"), "v2-b\n").unwrap();
+        git(p, &["add", "b.txt"]).unwrap();
+        git(p, &["commit", "-m", "main change b"]).unwrap();
+        let main_b = git(p, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        // main: one more commit NOT in uat
+        fs::write(repo.join("c.txt"), "only-in-main\n").unwrap();
+        git(p, &["add", "c.txt"]).unwrap();
+        git(p, &["commit", "-m", "main only c"]).unwrap();
+        let main_c = git(p, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        // uat: squash-applies both a.txt and b.txt in a single commit, plus one unique commit
+        git(p, &["checkout", "-q", "uat"]).unwrap();
+        fs::write(repo.join("a.txt"), "v2-a\n").unwrap();
+        fs::write(repo.join("b.txt"), "v2-b\n").unwrap();
+        git(p, &["add", "a.txt", "b.txt"]).unwrap();
+        git(p, &["commit", "-m", "uat sync a+b"]).unwrap();
+        let uat_ab = git(p, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        fs::write(repo.join("d.txt"), "only-in-uat\n").unwrap();
+        git(p, &["add", "d.txt"]).unwrap();
+        git(p, &["commit", "-m", "uat only d"]).unwrap();
+        let uat_d = git(p, &["rev-parse", "HEAD"]).unwrap().trim().to_owned();
+
+        let diff = diff_pair(p, "main", "uat").unwrap();
+        // uat_ab changes are already in main; main_a and main_b changes are already in uat
+        assert!(diff.applied.contains(&uat_ab), "expected uat_ab in applied: {:?}", diff.applied);
+        assert!(diff.applied.contains(&main_a), "expected main_a in applied: {:?}", diff.applied);
+        assert!(diff.applied.contains(&main_b), "expected main_b in applied: {:?}", diff.applied);
+        // uat_d and main_c are genuinely unmerged
+        assert!(!diff.applied.contains(&uat_d), "uat_d should NOT be in applied");
+        assert!(!diff.applied.contains(&main_c), "main_c should NOT be in applied");
 
         fs::remove_dir_all(root).unwrap();
     }
