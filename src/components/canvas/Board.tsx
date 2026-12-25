@@ -1,4 +1,4 @@
-import { minimapAxis } from "../../lib/minimap";
+import { Minimap } from "./Minimap";
 import { useCommitHistory } from "../../hooks/useCommitHistory";
 import type { Incoming } from "../git/RemoteCompare";
 import type { RemoteBranch } from "../git/Remote";
@@ -369,7 +369,6 @@ export default function Board({
   const [v, view] = useState<View>({ x: 0, y: 0, z: 1 });
   const [boardSize, setBoardSize] = useState({ w: 960, h: 640 });
   const [miniOpen, setMiniOpen] = useState(true);
-  const miniDrag = useRef(false);
   // Preview the gesture with a transform, then lay out enlarged text and SVGs
   // at their final size. Keep a full-size layout for very small fit views.
   const [layoutZoom, setLayoutZoom] = useState(1);
@@ -1256,125 +1255,17 @@ export default function Board({
         {panMode ? spaceHeld && !hand ? "临时平移 · 松开空格退出" : "平移模式 · Esc 或点击箭头恢复选择" : feedback}
       </div>}
       <div className="minimapWrap" onPointerDown={(e) => e.stopPropagation()}>
-        {miniOpen ? (() => {
-          const MW = 240;
-          const MH = 156;
-          const headerVals = [...effectiveHeaders.values()];
-          const minX = -20;
-          const maxX = Math.max(tree.width + 40, 260);
-          const minY = Math.min(0, ...(headerVals.length ? headerVals : [0])) - 20;
-          const maxY = Math.max(tree.height + 60, 320);
-          const horizontal = minimapAxis(minX, maxX, MW, boardSize.w, v.x, v.z);
-          const vertical = minimapAxis(minY, maxY, MH, boardSize.h, v.y, v.z);
-          const toX = horizontal.project;
-          const toY = vertical.project;
-          const panFromEvent = (e: React.PointerEvent<SVGSVGElement>) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const mx = e.clientX - rect.left;
-            const my = e.clientY - rect.top;
-            const wx = horizontal.unproject(mx);
-            const wy = vertical.unproject(my);
-            view((o) => ({
-              ...o,
-              x: Math.round(boardSize.w / 2 - wx * o.z),
-              y: Math.round(boardSize.h / 2 - wy * o.z),
-            }));
-          };
-          return (
-            <div className="minimap">
-              <div className="minimapHead">
-                <span>画布预览</span>
-                <button
-                  type="button"
-                  title="收起画布预览"
-                  onClick={() => setMiniOpen(false)}
-                >
-                  <Minus size={12} />
-                </button>
-              </div>
-              <svg
-                width={MW}
-                height={MH}
-                className="minimapSvg"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  miniDrag.current = true;
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  panFromEvent(e);
-                }}
-                onPointerMove={(e) => {
-                  if (!miniDrag.current) return;
-                  e.stopPropagation();
-                  panFromEvent(e);
-                }}
-                onPointerUp={(e) => {
-                  miniDrag.current = false;
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                }}
-                onLostPointerCapture={() => {
-                  miniDrag.current = false;
-                }}
-              >
-                {order.map((lane, col) => {
-                  const hy = effectiveHeaders.get(lane) ?? 30;
-                  const colNodes = [...tree.nodes.values()].filter((n) => n.lane === lane);
-                  const lastY = colNodes.length
-                    ? Math.max(...colNodes.map((n) => n.y))
-                    : hy + 60;
-                  const x = toX(col * pitch + 18);
-                  return (
-                    <g key={lane}>
-                      <line
-                        x1={x}
-                        y1={toY(hy + 20)}
-                        x2={x}
-                        y2={toY(lastY)}
-                        stroke={colors[lane % 5]}
-                        strokeOpacity={0.55}
-                        strokeWidth={1.6}
-                      />
-                      <rect
-                        x={toX(col * pitch)}
-                        y={toY(hy)}
-                        width={Math.max(8, 174 * horizontal.scale)}
-                        height={Math.max(3, 44 * vertical.scale)}
-                        rx={1.5}
-                        fill={colors[lane % 5]}
-                        fillOpacity={0.85}
-                      />
-                    </g>
-                  );
-                })}
-                {[...tree.nodes.values()].map((n) => (
-                  <circle
-                    key={n.id}
-                    cx={toX(n.x)}
-                    cy={toY(n.y)}
-                    r={pickedIds.has(n.id) || active === n.commit.oid ? 2.6 : 1.7}
-                    fill={colors[n.lane % 5]}
-                  />
-                ))}
-                <rect
-                  className="minimapViewport"
-                  x={horizontal.start}
-                  y={vertical.start}
-                  width={horizontal.length}
-                  height={vertical.length}
-                  rx={Math.min(3, horizontal.length / 4, vertical.length / 4)}
-                />
-              </svg>
-            </div>
-          );
-        })() : (
+        {miniOpen ? (
+          <Minimap tree={tree} headers={effectiveHeaders} order={order} boardSize={boardSize}
+            v={v} view={view} active={active} pickedIds={pickedIds} close={() => setMiniOpen(false)} />
+        ) : (
           <button
             type="button"
             className="minimapToggleBtn"
-            title="展开画布预览"
+            title="展开分支概览"
             onClick={() => setMiniOpen(true)}
           >
-            画布预览
+            分支概览
           </button>
         )}
       </div>

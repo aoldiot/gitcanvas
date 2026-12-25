@@ -3878,10 +3878,14 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
 .minimapWrap {
   position: absolute;
   left: 14px;
-  bottom: 52px;
+  bottom: 14px;
   z-index: 4;
 }
+@container (max-width: 620px) {
+  .minimapWrap { bottom: 94px; }
+}
 .minimapWrap .minimap {
+  position: relative;
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -3889,31 +3893,34 @@ dialog.stashDialog label.stashFileRow input[type="checkbox"] {
   overflow: hidden;
   backdrop-filter: blur(8px);
 }
-.minimapHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--line);
-  font-size: 11px;
+.minimapClose {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  padding: 3px;
+  border-radius: 5px;
+  background: var(--panel);
   color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
 }
-.minimapHead button {
-  padding: 2px;
-  color: var(--muted);
+.minimap:hover .minimapClose,
+.minimapClose:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 .minimapSvg {
   display: block;
   cursor: grab;
-  background: var(--bg);
+  touch-action: none;
 }
 .minimapSvg:active {
   cursor: grabbing;
 }
 .minimapViewport {
-  fill: color-mix(in srgb, var(--accent) 20%, transparent);
-  stroke: var(--accent);
-  stroke-width: 2;
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: color-mix(in srgb, var(--accent) 80%, transparent);
+  stroke-width: 1;
 }
 .headerRight > button.abortMergeBtn {
   background: light-dark(#fee2e2, #451a1a);
