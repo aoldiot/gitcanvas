@@ -4073,3 +4073,100 @@ dialog.stDiffDialog::backdrop {
   border-radius: 8px;
   box-shadow: 0 4px 12px var(--shade);
 }
+
+.commitFilesBox {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+  overflow: hidden;
+}
+.commitFilesHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.commitFilesHead small {
+  font-size: 10.5px;
+  font-weight: 400;
+  opacity: 0.78;
+}
+.commitFilesScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 6px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.commitFilesScroll:hover {
+  scrollbar-color: color-mix(in srgb, var(--muted) 35%, transparent) transparent;
+}
+.commitFilesScroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.commitFilesScroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.commitFilesScroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+}
+.commitFilesScroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+}
+.commitFilesEmpty {
+  padding: 16px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.cftGroup {
+  display: flex;
+  flex-direction: column;
+}
+.cftRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.cftRow:hover {
+  background: var(--soft);
+}
+.cftDir {
+  color: var(--muted);
+  font-weight: 500;
+}
+.cftDir svg {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--accent) 68%, var(--muted));
+}
+.cftFile.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.cftFileIcon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.cftName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

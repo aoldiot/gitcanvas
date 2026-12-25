@@ -76,6 +76,7 @@ import {
   type DateFilter,
 } from "./CustomSelect";
 import { HistoryView } from "./HistoryView";
+import { CommitFilesTree } from "./CommitFilesTree";
 import { Merge, type Pair } from "./Merge";
 import {
   Modal,
@@ -2237,11 +2238,8 @@ function App() {
                 </div>
               </div>
             )}
-            {rightTab === "commit" && (
-              <>
-                <h4>最近提交</h4>
-                {commits}
-              </>
+            {rightTab === "commit" && c && (
+              <CommitFilesTree repo={repo} commit={c} />
             )}
           </aside>
           </>
