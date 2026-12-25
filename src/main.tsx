@@ -24,6 +24,7 @@ import {
   FolderSearch,
   PanelRight,
   Search,
+  SlidersHorizontal,
   RefreshCw,
   Workflow,
   History,
@@ -1178,6 +1179,47 @@ function App() {
   const [filterAuthors, setFilterAuthors] = useState<string[]>([]);
   const [dateFilter, setDateFilter] = useState<DateFilter>(emptyDateFilter);
   const [repoAuthors, setRepoAuthors] = useState<string[]>([]);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const toolbarPopRef = useRef<HTMLDivElement>(null);
+  const [toolbarW, setToolbarW] = useState(1200);
+  const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
+
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    setToolbarW(el.clientWidth);
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w) setToolbarW(Math.round(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [repo, mode]);
+
+  const toolbarCompact =
+    mode === "canvas" ? toolbarW < 840 : toolbarW < 420;
+
+  useEffect(() => {
+    if (!toolbarCompact) setToolbarMoreOpen(false);
+  }, [toolbarCompact]);
+
+  useEffect(() => {
+    if (!toolbarMoreOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!toolbarPopRef.current?.contains(e.target as Node)) {
+        setToolbarMoreOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setToolbarMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [toolbarMoreOpen]);
 
   const historyQuery = useMemo<HistoryQuery>(() => {
     if (dateFilter.preset === "all") return { limit: 1000 };
@@ -1395,8 +1437,93 @@ function App() {
     historyRemote,
   ]);
 
+  const activeFilterCount =
+    (filterText.trim() ? 1 : 0) +
+    (filterAuthors.length > 0 ? 1 : 0) +
+    (dateFilter.preset !== "30d" ? 1 : 0);
+
+  const alignControls = (
+    <>
+      <div className="alignSwitch">
+        <button
+          className={alignMode === "compare" ? "chosen" : ""}
+          onClick={() => setAlignMode("compare")}
+          title="按分支对比对齐"
+        >
+          对比对齐
+        </button>
+        <button
+          className={alignMode === "topo" ? "chosen" : ""}
+          onClick={() => setAlignMode("topo")}
+          title="按 Git 拓扑时间顺序"
+        >
+          拓扑顺序
+        </button>
+      </div>
+      <button
+        className="toolbarGhostBtn"
+        title="按领先程度排列画布分支"
+        disabled={order.some((i) => !compare[rows[i]?.name])}
+        onClick={sortByAhead}
+      >
+        <ArrowUpDown size={13} />
+        排序
+      </button>
+    </>
+  );
+
+  const searchControl = (
+    <div className="filterSearchBox">
+      <Search size={13} />
+      <input
+        value={filterText}
+        placeholder="筛选提交…"
+        onChange={(e) => setFilterText(e.target.value)}
+      />
+      {filterText && (
+        <button
+          className="filterMiniBtn"
+          title="清空关键词"
+          onClick={() => setFilterText("")}
+        >
+          <X size={12} />
+        </button>
+      )}
+      <button
+        className={"filterToggle " + (filterRegex ? "on" : "")}
+        title="正则表达式匹配 (.*)"
+        onClick={() => setFilterRegex(!filterRegex)}
+      >
+        .*
+      </button>
+      <button
+        className={"filterToggle " + (filterCase ? "on" : "")}
+        title="区分大小写 (Cc)"
+        onClick={() => setFilterCase(!filterCase)}
+      >
+        Cc
+      </button>
+    </div>
+  );
+
+  const authorAndDateControls = (
+    <>
+      <MultiSelect
+        icon={<User size={13} />}
+        values={filterAuthors}
+        placeholder="全部用户"
+        countPrefix="已选"
+        countSuffix="人"
+        options={allAuthors.map((a) => ({ value: a, label: a }))}
+        onChange={setFilterAuthors}
+        title="按提交用户多选筛选"
+      />
+      <DateRangePicker value={dateFilter} onChange={setDateFilter} />
+    </>
+  );
+
   const filterBar = repo ? (
-    <div className="canvasToolbar">
+    <div ref={toolbarRef} className="canvasToolbar">
       {mode === "canvas" && (
         <div className="toolbarGroup">
           <CustomSelect
@@ -1435,79 +1562,63 @@ function App() {
             }}
             title="在画布中选择要与基准分支并排对比的其他分支"
           />
-          <em />
-          <div className="alignSwitch">
-            <button
-              className={alignMode === "compare" ? "chosen" : ""}
-              onClick={() => setAlignMode("compare")}
-              title="按分支对比对齐"
-            >
-              对比对齐
-            </button>
-            <button
-              className={alignMode === "topo" ? "chosen" : ""}
-              onClick={() => setAlignMode("topo")}
-              title="按 Git 拓扑时间顺序"
-            >
-              拓扑顺序
-            </button>
-          </div>
-          <button
-            className="toolbarGhostBtn"
-            title="按领先程度排列画布分支"
-            disabled={order.some((i) => !compare[rows[i]?.name])}
-            onClick={sortByAhead}
-          >
-            <ArrowUpDown size={13} />
-            排序
-          </button>
+          {!toolbarCompact && (
+            <>
+              <em />
+              {alignControls}
+            </>
+          )}
         </div>
       )}
       {mode === "canvas" && <i />}
-      <div className="toolbarGroup">
-        <div className="filterSearchBox">
-          <Search size={13} />
-          <input
-            value={filterText}
-            placeholder="筛选提交…"
-            onChange={(e) => setFilterText(e.target.value)}
-          />
-          {filterText && (
-            <button
-              className="filterMiniBtn"
-              title="清空关键词"
-              onClick={() => setFilterText("")}
-            >
-              <X size={12} />
-            </button>
-          )}
-          <button
-            className={"filterToggle " + (filterRegex ? "on" : "")}
-            title="正则表达式匹配 (.*)"
-            onClick={() => setFilterRegex(!filterRegex)}
-          >
-            .*
-          </button>
-          <button
-            className={"filterToggle " + (filterCase ? "on" : "")}
-            title="区分大小写 (Cc)"
-            onClick={() => setFilterCase(!filterCase)}
-          >
-            Cc
-          </button>
+      {!toolbarCompact ? (
+        <div className="toolbarGroup">
+          {searchControl}
+          {authorAndDateControls}
         </div>
-        <MultiSelect
-          icon={<User size={13} />}
-          values={filterAuthors}
-          placeholder="全部用户"
-          countPrefix="已选"
-          countSuffix="人"
-          options={allAuthors.map((a) => ({ value: a, label: a }))}
-          onChange={setFilterAuthors}
-          title="按提交用户多选筛选"
-        />
-        <DateRangePicker value={dateFilter} onChange={setDateFilter} />
-      </div>
+      ) : (
+        <div className="toolbarGroup toolbarCompactRight">
+          {mode === "history" && searchControl}
+          <div ref={toolbarPopRef} className="toolbarMoreWrap">
+            <button
+              type="button"
+              className={
+                "toolbarMoreBtn " +
+                (toolbarMoreOpen ? "open " : "") +
+                (activeFilterCount > 0 ? "active" : "")
+              }
+              title="展开更多筛选与布局选项"
+              onClick={() => setToolbarMoreOpen((v) => !v)}
+            >
+              <SlidersHorizontal size={13} />
+              <span>{mode === "canvas" ? "筛选" : "更多"}</span>
+              {activeFilterCount > 0 && (
+                <small className="toolbarMoreBadge">{activeFilterCount}</small>
+              )}
+            </button>
+            {toolbarMoreOpen && (
+              <div className="toolbarPopover">
+                {mode === "canvas" && (
+                  <div className="toolbarPopRow">
+                    <span className="toolbarPopLabel">布局</span>
+                    <div className="toolbarPopItems">{alignControls}</div>
+                  </div>
+                )}
+                {mode === "canvas" && (
+                  <div className="toolbarPopRow">
+                    <span className="toolbarPopLabel">搜索</span>
+                    <div className="toolbarPopItems">{searchControl}</div>
+                  </div>
+                )}
+                <div className="toolbarPopRow">
+                  <span className="toolbarPopLabel">筛选</span>
+                  <div className="toolbarPopItems">{authorAndDateControls}</div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   ) : null;
 
@@ -1676,23 +1787,7 @@ function App() {
               );
             }}
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="2.5" y="2.5" width="15" height="15" rx="3.5" />
-              <path d="M10.5 2.5C9.2 6.2 9.2 9.2 10.6 10.6H9.2C9.2 12.8 9.8 15.2 10.6 17.5" />
-              <circle cx="6.7" cy="7.6" r="0.7" fill="currentColor" stroke="none" />
-              <circle cx="13.3" cy="7.6" r="0.7" fill="currentColor" stroke="none" />
-              <path d="M6.4 13.1C7.6 14.3 12.4 14.3 13.6 13.1" />
-            </svg>
+            <FolderOpen />
           </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
