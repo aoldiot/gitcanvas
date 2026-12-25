@@ -11,7 +11,7 @@ mod pull;
 mod undo;
 mod work;
 use std::{
-    io::Read,
+    io::{Read, Write},
     process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
@@ -86,6 +86,75 @@ fn git_with_input(
             }
         }
     };
+    Ok(Output {
+        status,
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
+    })
+}
+
+pub(crate) fn git_with_stdin_bytes(
+    path: &str,
+    args: &[&str],
+    timeout: Duration,
+    bytes: &[u8],
+) -> Result<Output, String> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env("GIT_EDITOR", "true")
+        .env("GIT_SEQUENCE_EDITOR", "true")
+        .spawn()
+        .map_err(|e| format!("无法启动 Git，请检查安装。{e}"))?;
+    let mut stdin = child.stdin.take().ok_or("无法写入 Git 输入")?;
+    let mut stdout = child.stdout.take().ok_or("无法读取 Git 输出")?;
+    let mut stderr = child.stderr.take().ok_or("无法读取 Git 错误输出")?;
+    let payload = bytes.to_vec();
+    let in_writer = thread::spawn(move || {
+        let _ = stdin.write_all(&payload);
+    });
+    let out_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = in_writer.join();
+                    let _ = out_reader.join();
+                    let _ = err_reader.join();
+                    return Err(format!(
+                        "Git 操作超时（超过 {} 秒，可能被网络、钩子、GPG 签名或凭证提示阻塞），已自动中止。",
+                        timeout.as_secs()
+                    ));
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("等待 Git 进程失败：{e}"));
+            }
+        }
+    };
+    let _ = in_writer.join();
     Ok(Output {
         status,
         stdout: out_reader.join().unwrap_or_default(),

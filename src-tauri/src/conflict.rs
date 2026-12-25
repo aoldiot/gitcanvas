@@ -184,15 +184,34 @@ pub(crate) fn scratch() -> Result<std::path::PathBuf, String> {
         .as_nanos();
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("gitcanvas-{}-{id}-{seq}", std::process::id()));
-    let mut builder = fs::DirBuilder::new();
+    let name = format!("gitcanvas-{}-{id}-{seq}", std::process::id());
+
+    let mut bases = vec![std::env::temp_dir()];
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        let fallback = std::path::PathBuf::from("/tmp");
+        if bases[0] != fallback {
+            bases.push(fallback);
+        }
     }
-    builder.create(&path).map_err(|e| e.to_string())?;
-    Ok(path)
+
+    let mut last_err = String::new();
+    for base in bases {
+        let _ = fs::create_dir_all(&base);
+        let path = base.join(&name);
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) => last_err = format!("创建临时目录失败（{}）：{e}", path.display()),
+        }
+    }
+    Err(last_err)
 }
 
 fn markers(p: &str, base: &str, ours: &str, theirs: &str) -> Result<String, String> {
@@ -225,7 +244,11 @@ fn markers(p: &str, base: &str, ours: &str, theirs: &str) -> Result<String, Stri
         }
         String::from_utf8(out.stdout).map_err(|_| "合并结果编码无效".into())
     })();
-    fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::remove_dir_all(dir) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("清理临时目录失败：{e}"));
+        }
+    }
     result
 }
 

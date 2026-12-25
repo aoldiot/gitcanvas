@@ -340,7 +340,11 @@ impl Session {
         let result = self.replay(w, &dir, applying);
         git(&self.path, &["worktree", "remove", "--force", w])
             .map_err(|e| format!("清理临时工作树失败 {w}：{e}"))?;
-        fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+        if let Err(e) = fs::remove_dir_all(&dir) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("清理临时目录失败：{e}"));
+            }
+        }
         result
     }
 
@@ -522,22 +526,17 @@ pub(crate) fn install(p: &str, branch: &str, old: &str, new: &str, restoring: bo
         )
     };
     // Store or consume the recovery reference atomically with the branch update.
-    let dir = conflict::scratch()?;
-    let file = dir.join("transaction");
-    let input = fs::write(&file, format!("update {reference} {new} {old}\n{backup}\n"))
-        .and_then(|_| fs::File::open(&file));
-    let _ = fs::remove_dir_all(&dir);
-    let input = input.map_err(|e| e.to_string())?;
+    let tx_payload = format!("update {reference} {new} {old}\n{backup}\n");
     git(p, &["read-tree", "-m", "-u", old, new])?;
     let result = (|| {
         if git(p, &["symbolic-ref", "HEAD"])?.trim() != reference {
             return Err(STALE.into());
         }
-        let out = crate::git_with_input(
+        let out = crate::git_with_stdin_bytes(
             p,
             &["update-ref", "--no-deref", "-m", message, "--stdin"],
             TIMEOUT,
-            input.into(),
+            tx_payload.as_bytes(),
         )?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
