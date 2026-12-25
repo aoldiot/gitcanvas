@@ -593,12 +593,15 @@ function App() {
     error?: string;
   }>();
 
-  function previewUpdate() {
+  function previewUpdate(list: Branch[] = rows) {
+    if (!list.length) return;
     const tracking = new Map(remoteInfo?.tracking);
-    const targets = order.map((index) => {
-      const { name, oid, head } = rows[index];
-      return { name, oid, head, upstream: tracking.get(name) ?? "" };
-    });
+    const targets = list.map(({ name, oid, head }) => ({
+      name,
+      oid,
+      head,
+      upstream: tracking.get(name) ?? "",
+    }));
     setBatchUpdate({ repo, targets });
   }
 
@@ -607,7 +610,7 @@ function App() {
         busy || remoteBusy.current) return;
     remoteBusy.current = true;
     B(true);
-    setBusyText("正在获取远程提交并更新勾选的分支…");
+    setBusyText("正在获取远程提交并更新分支…");
     try {
       const results = await invoke<string[]>("update_branches", {
         path: repo, targets: batchUpdate.targets,
@@ -1738,14 +1741,6 @@ function App() {
           </button>
           <em />
           <button
-            disabled={busy || !repo || !remoteInfo || !order.length}
-            onClick={previewUpdate}
-            title={`更新当前画布中的 ${order.length} 个本地分支（仅快进）`}
-          >
-            <CloudDownload size={15} />
-            更新
-          </button>
-          <button
             disabled={busy || !repo}
             onClick={() => void quickPull()}
             title={`拉取 ${remoteInfo?.upstream || "当前上游"} 到 ${rows.find(r => r.head)?.name || "当前分支"} (git pull)`}
@@ -1864,6 +1859,13 @@ function App() {
                 本地分支 <i />
                 {rows.length}
                 <button
+                  disabled={busy || !repo || !remoteInfo || !rows.length}
+                  title={`批量更新全部 ${rows.length} 个本地分支（仅快进）`}
+                  onClick={() => previewUpdate(rows)}
+                >
+                  <CloudDownload size={14} />
+                </button>
+                <button
                   disabled={busy || !b}
                   title="新建分支"
                   onClick={() => b && manage({ branch: b, op: "create" })}
@@ -1940,6 +1942,14 @@ function App() {
                               <ArrowUpRight size={14} />
                             </span>
                           )}
+                        </button>
+                        <button
+                          className="more"
+                          disabled={busy || !remoteInfo}
+                          title={`更新 ${row.name}（仅快进）`}
+                          onClick={() => previewUpdate([row])}
+                        >
+                          <CloudDownload size={14} />
                         </button>
                         <button
                           className="more"
@@ -2666,7 +2676,14 @@ function App() {
         );
       })()}
       {batchUpdate && batchUpdate.repo === repo && (
-        <Modal title={batchUpdate.results ? "分支更新结果" : `更新勾选的 ${batchUpdate.targets.length} 个分支`}
+        <Modal
+          title={
+            batchUpdate.results
+              ? "分支更新结果"
+              : batchUpdate.targets.length === 1
+                ? `更新本地分支 ${batchUpdate.targets[0].name}`
+                : `批量更新 ${batchUpdate.targets.length} 个本地分支`
+          }
           busy={busy} close={() => setBatchUpdate(undefined)}>
           {!batchUpdate.results && (
             <p>从各自的远程上游获取最新提交，仅快进更新。分叉的分支会跳过。</p>
