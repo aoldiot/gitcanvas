@@ -173,9 +173,14 @@ export default function Board({
     [diff],
   );
   const checkedAppliedRef = useRef<Set<string>>(new Set());
+  const inFlightAppliedRef = useRef<Set<string>>(new Set());
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
   const [appliedPairs, setAppliedPairs] = useState<Set<string>>(() => new Set());
+  const [appliedTick, setAppliedTick] = useState(0);
   useEffect(() => {
     checkedAppliedRef.current = new Set();
+    inFlightAppliedRef.current = new Set();
     setAppliedPairs(new Set());
   }, [repo]);
 
@@ -251,38 +256,51 @@ export default function Board({
     const toCheck: Array<{ oid: string; parent: string | null; target: string }> = [];
     const queued = new Set<string>();
     for (const g of ghostCandidates) {
-      if (checkedAppliedRef.current.has(g.key) || queued.has(g.key)) continue;
+      if (
+        checkedAppliedRef.current.has(g.key) ||
+        inFlightAppliedRef.current.has(g.key) ||
+        queued.has(g.key)
+      )
+        continue;
       queued.add(g.key);
       const firstParent = g.commit.parents.split(" ").filter(Boolean)[0] ?? null;
       toCheck.push({ oid: g.commit.oid, parent: firstParent, target: g.targetTip });
       if (toCheck.length >= 120) break;
     }
     if (toCheck.length === 0) return;
-    for (const item of toCheck) {
-      checkedAppliedRef.current.add(`${item.oid}:${item.target}`);
-    }
-    let live = true;
-    invoke<[string, string][]>("check_commits_applied", { path: repo, items: toCheck })
+    const keys = toCheck.map((item) => `${item.oid}:${item.target}`);
+    for (const k of keys) inFlightAppliedRef.current.add(k);
+    const reqRepo = repo;
+    invoke<[string, string][]>("check_commits_applied", { path: reqRepo, items: toCheck })
       .then((hits) => {
-        if (!live || !hits.length) return;
-        setAppliedPairs((prev) => {
-          let changed = false;
-          const next = new Set(prev);
-          for (const [oid, target] of hits) {
-            const k = `${oid}:${target}`;
-            if (!next.has(k)) {
-              next.add(k);
-              changed = true;
+        if (repoRef.current !== reqRepo) return;
+        for (const k of keys) {
+          inFlightAppliedRef.current.delete(k);
+          checkedAppliedRef.current.add(k);
+        }
+        if (hits.length) {
+          setAppliedPairs((prev) => {
+            let changed = false;
+            const next = new Set(prev);
+            for (const [oid, target] of hits) {
+              const k = `${oid}:${target}`;
+              if (!next.has(k)) {
+                next.add(k);
+                changed = true;
+              }
             }
-          }
-          return changed ? next : prev;
-        });
+            return changed ? next : prev;
+          });
+        }
+        if (toCheck.length >= 120) {
+          setAppliedTick((t) => t + 1);
+        }
       })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [repo, visible, ghostCandidates]);
+      .catch(() => {
+        if (repoRef.current !== reqRepo) return;
+        for (const k of keys) inFlightAppliedRef.current.delete(k);
+      });
+  }, [repo, visible, ghostCandidates, appliedTick]);
 
   const ghostNodes = useMemo(
     () => ghostCandidates.filter((g) => appliedPairs.has(g.key)),
