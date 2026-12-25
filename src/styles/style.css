@@ -758,15 +758,15 @@ button:disabled {
   text-overflow: ellipsis;
 }
 .repo {
-  width: 176px;
-  min-width: 176px;
-  max-width: 176px;
+  width: 135px;
+  min-width: 135px;
+  max-width: 135px;
   flex: none;
 }
 .mac .repo {
-  width: 176px;
-  min-width: 176px;
-  max-width: 176px;
+  width: 135px;
+  min-width: 135px;
+  max-width: 135px;
 }
 .repo > span {
   flex: 1;
@@ -3362,13 +3362,13 @@ aside.left .scroll:hover::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--muted) 38%, transparent);
 }
 .projects .repo {
-  width: 176px;
-  min-width: 176px;
-  max-width: 176px;
+  width: 135px;
+  min-width: 135px;
+  max-width: 135px;
 }
 header .projects {
   flex: none;
-  width: 176px;
+  width: 135px;
 }
 @media (max-width: 1180px) {
   .headerRight { gap: 2px; }

@@ -1197,7 +1197,7 @@ function App() {
   }, [repo, mode]);
 
   const toolbarCompact =
-    mode === "canvas" ? toolbarW < 840 : toolbarW < 420;
+    mode === "canvas" ? toolbarW < 760 : toolbarW < 420;
 
   useEffect(() => {
     if (!toolbarCompact) setToolbarMoreOpen(false);
@@ -1443,33 +1443,22 @@ function App() {
     (dateFilter.preset !== "30d" ? 1 : 0);
 
   const alignControls = (
-    <>
-      <div className="alignSwitch">
-        <button
-          className={alignMode === "compare" ? "chosen" : ""}
-          onClick={() => setAlignMode("compare")}
-          title="按分支对比对齐"
-        >
-          对比对齐
-        </button>
-        <button
-          className={alignMode === "topo" ? "chosen" : ""}
-          onClick={() => setAlignMode("topo")}
-          title="按 Git 拓扑时间顺序"
-        >
-          拓扑顺序
-        </button>
-      </div>
+    <div className="alignSwitch">
       <button
-        className="toolbarGhostBtn"
-        title="按领先程度排列画布分支"
-        disabled={order.some((i) => !compare[rows[i]?.name])}
-        onClick={sortByAhead}
+        className={alignMode === "compare" ? "chosen" : ""}
+        onClick={() => setAlignMode("compare")}
+        title="按分支对比对齐"
       >
-        <ArrowUpDown size={13} />
-        排序
+        对比对齐
       </button>
-    </>
+      <button
+        className={alignMode === "topo" ? "chosen" : ""}
+        onClick={() => setAlignMode("topo")}
+        title="按 Git 拓扑时间顺序"
+      >
+        拓扑顺序
+      </button>
+    </div>
   );
 
   const searchControl = (
@@ -1787,7 +1776,21 @@ function App() {
               );
             }}
           >
-            <FolderOpen />
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <path d="M12.5 3c-1.4 3.5-1.6 6.6-.4 9H10.5c0 3 .7 6 1.8 9" />
+              <path d="M8.5 8.5v1" />
+              <path d="M15.5 8.5v1" />
+              <path d="M8 15c2.2 1.6 5.8 1.6 8 0" />
+            </svg>
           </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
