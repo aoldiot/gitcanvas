@@ -910,3 +910,66 @@ fn update_checked_branches_only() {
     assert!(result[0].contains("分叉"), "{result:?}");
     assert_eq!(r.run(&["rev-parse", "HEAD"]), local);
 }
+
+#[test]
+fn history_adjacent_partial_cumulative_revert_repeat() {
+    let r = Repo::new();
+    let head = || r.run(&["rev-parse", "HEAD"]);
+    r.commit("f", "a=1\nb=1\n");
+    let base = head();
+    r.commit("f", "a=2\nb=1\n");
+    let one = head();
+    r.run(&["checkout", "-qb", "both", &base]);
+    r.commit("f", "a=2\nb=2\n");
+    let both = head();
+    let check = |source: &String, ids: &[String]| {
+        crate::branches::history::inspect(&r.0, std::slice::from_ref(source), ids, &ids[0]).unwrap()
+    };
+    let hit = check(&one, std::slice::from_ref(&both));
+    assert!(hit[0].full && hit[0].current);
+    assert!(!check(&both, std::slice::from_ref(&one))[0].full);
+    r.commit("f", "a=1\nb=1\n");
+    let undo = head();
+    let hit = check(&one, &[undo.clone(), both.clone()]);
+    assert!(hit[0].full && !hit[0].current);
+    assert_eq!(hit[0].commits, [both.clone()]);
+    r.commit("f", "a=2\nb=2\n");
+    let again = head();
+    r.commit("other", "unrelated");
+    let hit = check(&one, &[head(), again.clone(), undo, both.clone()]);
+    assert_eq!(hit[0].commits, [again]);
+    r.run(&["checkout", "-q", "feat/test"]);
+    r.commit("f", "a=2\nb=2\n");
+    let second = head();
+    let hit = check(&both, &[second.clone(), one.clone()]);
+    assert!(hit[0].full);
+    assert_eq!(hit[0].commits, [second, one.clone()]);
+    r.commit("f", "a=9\nb=9\n");
+    assert!(check(&one, &[head()]).is_empty());
+}
+
+#[test]
+#[ignore = "requires GitCanvas local A/B example refs"]
+fn history_canvas_examples() {
+    let path = ".";
+    for (src, dest) in [
+        ("a5d0cc7", "8cfde6a"),
+        ("39be734", "533f0ad"),
+        ("ba0f6ef", "71ded21"),
+    ] {
+        let resolve = |id: &str| git(path, &["rev-parse", id]).unwrap().trim().to_string();
+        for (source, branch, expected, full) in [(src, "B", dest, true), (dest, "A", src, false)] {
+            let history: Vec<_> = git(path, &["rev-list", "-15", branch])
+                .unwrap()
+                .lines()
+                .map(String::from)
+                .collect();
+            let hits =
+                crate::branches::history::inspect(path, &[resolve(source)], &history, &history[0])
+                    .unwrap();
+            println!("{source} -> {branch} {hits:?}");
+            assert_eq!(hits[0].full, full);
+            assert_eq!(hits[0].commits, [resolve(expected)]);
+        }
+    }
+}
