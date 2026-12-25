@@ -4285,3 +4285,427 @@ dialog.stDiffDialog::backdrop {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ==================== IDE Mode (Monaco Editor) ==================== */
+.ideHostWrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.ideView {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: var(--panel);
+  overflow: hidden;
+}
+.ideSidebar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  min-width: 180px;
+  max-width: 480px;
+  overflow: hidden;
+}
+.ideSideHeader {
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ideSideActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.ideSideActions button {
+  padding: 4px;
+  color: var(--muted);
+}
+.ideSideActions button:hover {
+  color: var(--text);
+}
+.ideSearchBox {
+  margin: 8px 8px 6px;
+  padding: 0 8px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+}
+.ideSearchBox input {
+  flex: 1;
+  font-size: 12px;
+  outline: none;
+  color: var(--text);
+}
+.ideSearchClear {
+  padding: 2px;
+  color: var(--muted);
+}
+.idePromptBar {
+  margin: 0 8px 8px;
+  padding: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.idePromptTitle {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.idePromptBar input {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px;
+  outline: none;
+}
+.idePromptBtns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.idePromptBtns button {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+.idePromptBtns button.primary {
+  background: var(--accent);
+  color: #fff;
+}
+.ideTreeScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 6px 12px;
+}
+.ideTreeScroll::-webkit-scrollbar {
+  width: 5px;
+}
+.ideTreeScroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+}
+.ideTreeScroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 35%, transparent);
+}
+.ideTreeRow {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text);
+  text-align: left;
+}
+.ideTreeRow:hover {
+  background: var(--soft);
+}
+.ideTreeRow.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+.ideTreeSpacer {
+  width: 13px;
+  flex: none;
+}
+.ideFolderIcon {
+  flex: none;
+  color: color-mix(in srgb, var(--accent) 72%, var(--muted));
+}
+.ideFileIcon {
+  flex: none;
+  color: var(--muted);
+}
+.ideTreeName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ideTreeRow.st-modified .ideTreeName {
+  color: #d97706;
+}
+.ideTreeRow.st-added .ideTreeName {
+  color: #16a34a;
+}
+.ideTreeRow.st-deleted .ideTreeName {
+  color: #dc2626;
+  text-decoration: line-through;
+}
+.ideGitBadge {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ideGitBadge.modified {
+  color: #d97706;
+}
+.ideGitBadge.added {
+  color: #16a34a;
+}
+.ideGitBadge.deleted {
+  color: #dc2626;
+}
+.ideDirDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d97706;
+  flex: none;
+}
+.ideTreeHint {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ideSearchRow {
+  height: auto;
+  padding: 6px 8px;
+}
+.ideSearchMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ideSearchMeta small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ideMain {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ideTabBar {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding-right: 8px;
+  gap: 6px;
+}
+.ideTabs {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.ideTabs::-webkit-scrollbar {
+  height: 3px;
+}
+.ideTabs::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+}
+.ideTab {
+  flex: none;
+  max-width: 200px;
+  padding: 0 8px 0 11px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  border-right: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+}
+.ideTab:hover {
+  background: var(--soft);
+  color: var(--text);
+}
+.ideTab.active {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.ideTabName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ideDirtyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.ideTabClose {
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--muted);
+  opacity: 0.7;
+}
+.ideTabClose:hover {
+  opacity: 1;
+  background: var(--soft);
+  color: var(--text);
+}
+.ideTopActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.ideTopActions button {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.ideTopActions button:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+.ideActionBar {
+  height: 34px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.ideBreadcrumb {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ideEditorTools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ideEditorTools button {
+  height: 25px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--text);
+  gap: 4px;
+}
+.ideEditorTools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ideEditorTools button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.ideEditorTools button.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+.ideEditorBody {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  user-select: text;
+}
+.ideMonacoHost {
+  width: 100%;
+  height: 100%;
+}
+.ideStatusBar {
+  height: 24px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.ideEmpty {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--muted);
+  text-align: center;
+  padding: 24px;
+}
+.ideEmptyIcon {
+  opacity: 0.45;
+  color: var(--accent);
+}
+.ideEmpty h4 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text);
+}
+.ideEmpty p {
+  margin: 0;
+  max-width: 420px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.ideEmpty button {
+  margin-top: 4px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}

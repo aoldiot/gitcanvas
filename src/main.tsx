@@ -60,6 +60,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Tag,
+  Code2,
 } from "lucide-react";
 import type { AlignMode } from "./lib/tree";
 import {
@@ -77,6 +78,7 @@ import {
   type DateFilter,
 } from "./components/common/CustomSelect";
 import { HistoryView } from "./components/history/HistoryView";
+import { IdeView } from "./components/ide/IdeView";
 import { CommitFilesTree } from "./components/canvas/CommitFilesTree";
 import { Merge, type Pair } from "./components/git/Merge";
 import {
@@ -242,7 +244,8 @@ function App() {
       const saved = localStorage.getItem("rightPanel");
       return saved === null ? window.innerWidth > 1100 : saved === "open";
     }),
-    [mode, M] = useState<"canvas" | "history" | "work">("canvas"),
+    [mode, M] = useState<"canvas" | "history" | "work" | "ide">("canvas"),
+    [ideMounted, setIdeMounted] = useState(false),
     [query, Q] = useState("");
   function toggleRight(open: boolean) {
     localStorage.setItem("rightPanel", open ? "open" : "closed");
@@ -1845,6 +1848,18 @@ function App() {
                 <Workflow size={16} />
                 <span>分支画布</span>
               </button>
+              <button
+                className={
+                  "workMenuBtn " + (mode === "ide" ? "activeWork" : "")
+                }
+                onClick={() => {
+                  setIdeMounted(true);
+                  M("ide");
+                }}
+              >
+                <Code2 size={16} />
+                <span>代码编辑 (IDE)</span>
+              </button>
               <h4>
                 本地分支 <i />
                 {rows.length}
@@ -2130,6 +2145,19 @@ function App() {
             refreshRepo={(target, message) => load(repo, target, false, message)}
             pushAfterCommit={async () => quickRemote("push")}
           />
+        )}
+        {repo && ideMounted && (
+          <div
+            className="ideHostWrap"
+            style={{ display: mode === "ide" ? "flex" : "none" }}
+          >
+            <IdeView
+              repo={repo}
+              workSnap={workSnap}
+              onSaved={() => void reloadWork()}
+              notify={(msg) => say(msg)}
+            />
+          </div>
         )}
         {repo && right && mode === "canvas" && (
           <>

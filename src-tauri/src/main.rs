@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod branches;
+mod editor;
 mod update;
 mod conflict;
 mod connections;
@@ -350,7 +351,16 @@ fn main() {
             work::stash_list,
             work::stash_restore_files,
             work::stash_drop,
-            work::quick_stash
+            work::quick_stash,
+            editor::list_dir,
+            editor::read_repo_file,
+            editor::read_head_file,
+            editor::write_repo_file,
+            editor::create_repo_entry,
+            editor::rename_repo_entry,
+            editor::delete_repo_entry,
+            editor::search_repo_files,
+            editor::open_in_external_editor
         ])
         .run(tauri::generate_context!())
         .expect("GitCanvas failed to start")
