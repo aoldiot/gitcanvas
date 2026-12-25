@@ -758,19 +758,19 @@ button:disabled {
   text-overflow: ellipsis;
 }
 .repo {
-  width: 176px;
-  min-width: 176px;
-  max-width: 176px;
+  width: auto;
+  max-width: none;
   flex: none;
 }
 .mac .repo {
-  width: 176px;
-  min-width: 176px;
-  max-width: 176px;
+  width: auto;
+  max-width: none;
 }
 .repo > span {
-  flex: 1;
+  flex: none;
   text-align: left;
+  overflow: visible;
+  text-overflow: clip;
 }
 .picker {
   position: absolute;
@@ -4307,7 +4307,7 @@ dialog.stDiffDialog::backdrop {
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  border-right: 1px solid var(--line);
+  border-right: none;
   min-width: 180px;
   max-width: 480px;
   overflow: hidden;
@@ -4719,25 +4719,45 @@ dialog.stDiffDialog::backdrop {
   overflow: hidden;
 }
 .ideSplitHeader {
-  height: 30px;
+  height: 34px;
   padding: 0 8px;
   display: flex;
   align-items: center;
   gap: 6px;
   background: var(--bg);
   border-bottom: 1px solid var(--line);
+  position: relative;
+  z-index: 15;
 }
-.ideSplitSelect {
+.ideSplitPicker {
   flex: 1;
   min-width: 0;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 5px;
-  border: 1px solid var(--line);
+  display: flex;
+}
+.ideSplitPicker .cSelect {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+.ideSplitPicker .cSelectBtn {
+  width: 100%;
+  height: 25px;
   background: var(--panel);
-  color: var(--text);
-  font-size: 11.5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  justify-content: flex-start;
+  padding: 0 8px;
+}
+.ideSplitPicker .cSelectVal {
+  flex: 1;
+  text-align: left;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+.ideSplitPicker .cSelectMenu {
+  width: 100%;
+  min-width: 240px;
+  max-width: 420px;
 }
 .ideSplitSaveBtn {
   height: 22px;

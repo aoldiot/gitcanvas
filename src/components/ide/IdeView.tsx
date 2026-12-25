@@ -29,6 +29,7 @@ import { invoke } from "../../lib/gitInvoke";
 import { workFiles } from "../../lib/workModel";
 import type { WorkSnapshot } from "../work/WorkView";
 import { ContextMenu, type ContextMenuState } from "../common/ContextMenu";
+import { CustomSelect } from "../common/CustomSelect";
 import {
   MonacoEditor,
   type BlameLine,
@@ -1273,17 +1274,18 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
                   />
                   <div className="ideSplitPane">
                     <div className="ideSplitHeader">
-                      <select
-                        className="ideSplitSelect"
-                        value={splitTab?.path ?? ""}
-                        onChange={(e) => setSplitPath(e.target.value)}
-                      >
-                        {tabs.map((t) => (
-                          <option key={t.path} value={t.path}>
-                            {t.path}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="ideSplitPicker">
+                        <CustomSelect
+                          icon={<FileCode2 size={13} />}
+                          value={splitTab?.path ?? ""}
+                          options={tabs.map((t) => ({
+                            value: t.path,
+                            label: t.path,
+                          }))}
+                          onChange={(val) => setSplitPath(val)}
+                          title="切换右侧分屏文件"
+                        />
+                      </div>
                       {splitTab &&
                         splitTab.content !== splitTab.savedContent && (
                           <button
@@ -1348,14 +1350,6 @@ export function IdeView({ repo, workSnap, onSaved, notify }: Props) {
               从左侧资源管理器点击文件即可编辑，支持多标签页、Git 追溯、分屏编辑、HEAD
               差异对比及 ⌘S 快速保存。
             </p>
-            <button
-              onClick={() => {
-                void scanExternalEditors();
-                setExtMenuOpen(true);
-              }}
-            >
-              <ExternalLink size={14} /> 选择外部编辑器打开项目
-            </button>
           </div>
         )}
       </div>
