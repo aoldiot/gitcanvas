@@ -1197,7 +1197,7 @@ function App() {
   }, [repo, mode]);
 
   const toolbarCompact =
-    mode === "canvas" ? toolbarW < 760 : toolbarW < 420;
+    mode === "canvas" ? toolbarW < 840 : toolbarW < 420;
 
   useEffect(() => {
     if (!toolbarCompact) setToolbarMoreOpen(false);
@@ -1443,22 +1443,33 @@ function App() {
     (dateFilter.preset !== "30d" ? 1 : 0);
 
   const alignControls = (
-    <div className="alignSwitch">
+    <>
+      <div className="alignSwitch">
+        <button
+          className={alignMode === "compare" ? "chosen" : ""}
+          onClick={() => setAlignMode("compare")}
+          title="按分支对比对齐"
+        >
+          对比对齐
+        </button>
+        <button
+          className={alignMode === "topo" ? "chosen" : ""}
+          onClick={() => setAlignMode("topo")}
+          title="按 Git 拓扑时间顺序"
+        >
+          拓扑顺序
+        </button>
+      </div>
       <button
-        className={alignMode === "compare" ? "chosen" : ""}
-        onClick={() => setAlignMode("compare")}
-        title="按分支对比对齐"
+        className="toolbarGhostBtn"
+        title="按领先程度排列画布分支"
+        disabled={order.some((i) => !compare[rows[i]?.name])}
+        onClick={sortByAhead}
       >
-        对比对齐
+        <ArrowUpDown size={13} />
+        排序
       </button>
-      <button
-        className={alignMode === "topo" ? "chosen" : ""}
-        onClick={() => setAlignMode("topo")}
-        title="按 Git 拓扑时间顺序"
-      >
-        拓扑顺序
-      </button>
-    </div>
+    </>
   );
 
   const searchControl = (
@@ -1776,22 +1787,7 @@ function App() {
               );
             }}
           >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="4" />
-              <path d="M12.5 3C11.1 6.8 11 10.2 12 12.2H10.3C10.3 15.2 11 18.2 12.2 21" />
-              <path d="M8.2 8.2v1.8" />
-              <path d="M15.8 8.2v1.8" />
-              <path d="M7.6 15.2c2.5 1.9 6.3 1.9 8.8 0" />
-            </svg>
+            <FolderOpen />
           </button>
           <button disabled={busy} title="刷新" onClick={() => load(repo)}>
             <RefreshCw />
